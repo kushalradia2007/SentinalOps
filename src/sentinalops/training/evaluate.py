@@ -29,8 +29,10 @@ import numpy as np
 import pandas as pd
 
 from sentinalops.config import DEFAULT_DOMAIN_CONFIG, DomainConfig, load_domain_config
+from sentinalops.data.pipeline import overlaps_gap
 from sentinalops.labels import add_labels, apply_thresholds, base_rate_report, verdict
 from sentinalops.models import get_recipe, list_recipes
+from sentinalops.models.base import check_fitted
 from sentinalops.serving.model import ChampionModel
 from sentinalops.training.metrics import latency_ms, summarize
 from sentinalops.training.relabel import fold_params, load_recording, relabel, stress_reference
@@ -58,10 +60,17 @@ def _clean(obj):
     return obj
 
 
-def _rank_scale(train_values: np.ndarray, values: np.ndarray) -> np.ndarray:
-    grid = np.linspace(0, 1, 101)
-    q = np.quantile(train_values[~np.isnan(train_values)], grid)
-    return np.interp(np.nan_to_num(values, nan=np.nanmedian(train_values)), q, grid)
+def _smooth_score(train_values: np.ndarray, values: np.ndarray) -> np.ndarray:
+    """Strictly increasing map to (0, 1) fitted on training values: a logistic of the robust z-score.
+
+    Unlike quantile ranks it never clips: values beyond the training range keep their order.
+    """
+    t = train_values[~np.isnan(train_values)]
+    med = float(np.median(t)) if len(t) else 0.0
+    q75, q25 = (np.percentile(t, [75, 25]) if len(t) else (1.0, 0.0))
+    scale = (q75 - q25) / 1.349 if q75 > q25 else (float(np.std(t)) if len(t) and np.std(t) > 0 else 1.0)
+    z = (np.nan_to_num(values, nan=med) - med) / scale
+    return 1.0 / (1.0 + np.exp(-np.clip(z, -700, 700)))
 
 
 def evaluate(table: pd.DataFrame, ref: pd.DataFrame, gaps: np.ndarray, cfg: DomainConfig,
@@ -73,6 +82,7 @@ def evaluate(table: pd.DataFrame, ref: pd.DataFrame, gaps: np.ndarray, cfg: Doma
     report: dict = {"generated": datetime.now(UTC).isoformat(timespec="seconds"), "rows": len(table),
                     "span_hours": span_h, "preliminary": span_h < PRELIMINARY_DAYS * 24,
                     "stress_share": stress_share, "n_folds": n_folds, "min_train_hours": min_train_s / 3600,
+                    "embargo_s": cfg.split_embargo_seconds,
                     "models": [*BASELINES, *models], "folds": [], "latency": {}}
     last_fitted: dict = {}
     for k, fold in enumerate(walk_forward(ts, n_folds, min_train_s, cfg.split_embargo_seconds)):
@@ -85,9 +95,14 @@ def evaluate(table: pd.DataFrame, ref: pd.DataFrame, gaps: np.ndarray, cfg: Doma
             continue
         entry["label_params"] = {"depth_fraction": params.depth_fraction,
                                  "spread_multiple": params.spread_multiple, "use_spread": params.use_spread}
-        lab = relabel(table, ref, params, gaps)
-        labeled = add_labels(apply_thresholds(ref, params), params)
-        test_window = labeled[(labeled.index >= fold.test_start_ms) & (labeled.index < fold.test_end_ms)]
+        labeled = add_labels(apply_thresholds(ref, params), params)  # once per fold
+        lab = relabel(table, ref, params, gaps, labeled=labeled)
+        # base rates over exactly the scored test ticks: the fold's rows, gap-voided horizons removed
+        test_ts = lab.iloc[fold.test_idx]["ts_ms"].to_numpy(np.int64)
+        test_window = labeled.reindex(test_ts).copy()
+        voided = overlaps_gap(test_ts, test_ts + params.horizon_s * 1000, gaps)
+        test_window.loc[voided, "eligible"] = False
+        test_window.loc[voided, "label"] = np.nan
         brr = base_rate_report(test_window, params)
         entry["base_rate"] = {k2: brr[k2] for k2 in _BASE_RATE_KEYS}
         entry["verdict"] = verdict(brr)
@@ -106,11 +121,12 @@ def evaluate(table: pd.DataFrame, ref: pd.DataFrame, gaps: np.ndarray, cfg: Doma
         t_ms, tto = test["ts_ms"].to_numpy(np.int64), test["time_to_onset_s"].to_numpy(float)
         scores = {"base_rate": np.full(len(test), train["label"].mean())}
         depth_ratio = ref["depth_ratio"]
-        scores["persistence_offline"] = _rank_scale(
+        scores["persistence_offline"] = _smooth_score(
             -depth_ratio.reindex(train["ts_ms"]).to_numpy(float), -depth_ratio.reindex(t_ms).to_numpy(float))
         results, fit_info = {}, {}
         for name in models:
             model = get_recipe(name).fit(train, cfg, seed=0)
+            check_fitted(model, cfg)
             scores[name] = model.predict_proba(test[names])[:, 1]
             fit_info[name] = getattr(model, "sentinal_fit_info_", None)
             last_fitted[name] = model
@@ -130,6 +146,7 @@ def evaluate(table: pd.DataFrame, ref: pd.DataFrame, gaps: np.ndarray, cfg: Doma
                 joblib.dump(model, path)
                 lat = latency_ms(ChampionModel(path, names), rows)
                 report["latency"][name] = {**lat, "over_limit": lat["p99"] > LATENCY_LIMIT_MS}
+    report["n_scored_folds"] = sum(1 for f in report["folds"] if "results" in f)
     report["summary"] = _summary(report)
     return _clean(report)
 
@@ -169,14 +186,19 @@ def render_markdown(report: dict) -> str:
                   "market regimes.", ""]
     lines += [f"Generated {report['generated']} · {report['rows']:,} rows · stress share "
               f"{report['stress_share']} · {report['n_folds']} walk-forward folds "
-              f"(minimum {report['min_train_hours']:.1f} h training, 60 s embargo).", "",
+              f"(minimum {report['min_train_hours']:.1f} h training, {report['embargo_s']} s embargo).", "",
               "**Summary** (mean ± std over scored folds). The 1% FPR operating point is an *oracle* "
               "threshold chosen on the test fold: it compares ranking, not an achievable live setting.", "",
               "| Model | AP | Lift | Brier | Recall @1% FPR | Episodes caught @1% FPR | p99 ms |",
               "|---|---|---|---|---|---|---|"]
+    n_scored = report.get("n_scored_folds", 0)
+
     def ms(s: dict, key: str) -> str:
         v = s.get(key)
-        return "–" if not v else f"{v['mean']:.3f} ± {v['std']:.3f}"
+        if not v:
+            return "–"
+        partial = f" ({v['folds']}/{n_scored})" if v["folds"] < n_scored else ""  # defined on fewer folds
+        return f"{v['mean']:.3f} ± {v['std']:.3f}{partial}"
 
     for name in report["models"]:
         s = report["summary"].get(name) or {}

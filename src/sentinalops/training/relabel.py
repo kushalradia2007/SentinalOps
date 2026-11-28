@@ -37,9 +37,13 @@ def fold_params(ref: pd.DataFrame, lp: LabelParams, train_end_ms: int, stress_sh
     return fit_thresholds(ref[ref.index < train_end_ms], lp, stress_share)
 
 
-def relabel(table: pd.DataFrame, ref: pd.DataFrame, lp: LabelParams, gaps: np.ndarray) -> pd.DataFrame:
-    """``table`` with ``label``, ``label_status`` and ``time_to_onset_s`` recomputed under ``lp``."""
-    lab = add_labels(apply_thresholds(ref, lp), lp)
+def relabel(table: pd.DataFrame, ref: pd.DataFrame, lp: LabelParams, gaps: np.ndarray,
+            labeled: pd.DataFrame | None = None) -> pd.DataFrame:
+    """``table`` with ``label``, ``label_status`` and ``time_to_onset_s`` recomputed under ``lp``.
+
+    Pass ``labeled`` (``add_labels(apply_thresholds(ref, lp), lp)``) when the caller already has it.
+    """
+    lab = add_labels(apply_thresholds(ref, lp), lp) if labeled is None else labeled
     ts = table["ts_ms"].to_numpy(np.int64)
     lab = lab.reindex(ts)
     gap_in_horizon = P.overlaps_gap(ts, ts + lp.horizon_s * 1000, gaps)
