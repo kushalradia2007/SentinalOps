@@ -76,6 +76,8 @@ def assemble(table: pd.DataFrame, now_ms: int, cfg: DomainConfig, seed: int = 0)
     rng = np.random.default_rng(seed)
     n_replay = int(len(train_recent) * h.replay_fraction)
     pool, older_eval = _split_older(older, cfg.split_embargo_seconds * 1000)
+    # the newest older block can end right before the window: keep the embargo there too
+    older_eval = older_eval[older_eval["ts_ms"] < start - cfg.split_embargo_seconds * 1000]
     replay = _sample_by_regime(pool, n_replay, rng)
     train = pd.concat([train_recent, replay]).sort_values("ts_ms")
     counts = {
