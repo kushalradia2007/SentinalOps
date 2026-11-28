@@ -357,7 +357,7 @@ def test_gate_fails_when_challenger_loses_to_persistence(calm_model):
     assert gate["passed"] is False and gate["value"] < 0 and not report.passed
 
 
-@pytest.mark.parametrize("name", ["gbm_v2", "lgbm_v1", "logit_v1"])
+@pytest.mark.parametrize("name", ["gbm_v2", "lgbm_v1", "logit_v1", "gbm_v3", "lgbm_v2", "logit_v2"])
 def test_heal_story_with_each_candidate_installed(tmp_path, name):
     from sentinalops import models
     from sentinalops.labels import average_precision
