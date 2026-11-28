@@ -71,3 +71,56 @@ def test_quiet_fold_has_none_metrics(tmp_path):
     assert quiet, report["folds"]
     assert quiet[0]["results"]["persistence_v1"]["ap"] is None
     json.dumps(report, allow_nan=False)
+
+
+def _report(embargo_s=60):
+    one = {"mean": 0.095, "std": 0.0, "folds": 1}
+    four = {"mean": 0.041, "std": 0.01, "folds": 4}
+    return {"generated": "2026-11-28T00:00:00+00:00", "rows": 10, "span_hours": 26.0, "preliminary": True,
+            "stress_share": 0.01, "n_folds": 4, "min_train_hours": 6.0, "embargo_s": embargo_s,
+            "models": ["logit_v1"], "latency": {}, "n_scored_folds": 4,
+            "summary": {"logit_v1": {"ap": four, "lift": four, "brier": four, "recall_1pct": one,
+                                     "caught_1pct": one}},
+            "folds": []}
+
+
+def test_summary_shows_partial_fold_counts_and_real_embargo():
+    md = E.render_markdown(_report(embargo_s=90))
+    assert "0.095 ± 0.000 (1/4)" in md and "0.041 ± 0.010 |" in md
+    assert "90 s embargo" in md and "60 s embargo" not in md
+
+
+def test_evaluate_rejects_a_model_with_wrong_inputs(ten_hours, monkeypatch):
+    from sklearn.dummy import DummyClassifier
+
+    from sentinalops import models
+
+    class Bad:
+        def fit(self, train, cfg, seed=0, params=None):
+            return DummyClassifier().fit(train[CFG.feature_names[:3]], train["label"])
+
+    monkeypatch.setattr(E, "get_recipe", lambda name: Bad() if name == "bad" else models.get_recipe(name))
+    table, ref, gaps = ten_hours
+    with pytest.raises(ValueError, match="feature"):
+        E.evaluate(table, ref, gaps, CFG, ["bad"], n_folds=1, min_train_s=2 * 3600, measure_latency=False)
+
+
+def test_base_rate_report_covers_exactly_the_scored_test_rows(ten_hours):
+    import numpy as np
+
+    table, ref, _ = ten_hours
+    t = int(table["ts_ms"].max()) - 3600 * 1000
+    gaps = np.array([[t, t + 20_000]], dtype=np.int64)  # a short logged outage in the last fold
+    report = E.evaluate(table, ref, gaps, CFG, [], n_folds=2, min_train_s=2 * 3600, measure_latency=False)
+    for f in [f for f in report["folds"] if "results" in f]:
+        assert f["base_rate"]["eligible_ticks"] == f["test_rows"]
+        assert f["base_rate"]["positives"] == f["test_positives"]
+
+
+def test_persistence_offline_keeps_order_beyond_the_training_range():
+    import numpy as np
+
+    train = -np.linspace(0.5, 1.5, 1000)  # -depth_ratio on training ticks
+    test = np.array([0.0, 0.2, 0.4])  # all thinner than anything seen in training
+    s = E._smooth_score(train, test)
+    assert np.all(np.diff(s) > 0) and np.all((s > 0) & (s < 1))

@@ -25,7 +25,7 @@ SentinalOps watches the BTCUSDT order book and trade flow on Binance's public ma
 - It does not predict prices.
 - It reports measurable market conditions. It makes no claim about manipulation or about why a liquidity event happened.
 
-> **Status:** data layer, stream processor, prediction ledger, outcome verifier and self-healing loop are built. The model is a plug-in (`src/sentinalops/models/`, see [`docs/models.md`](docs/models.md)), and the heal loop retrains the installed model's own recipe. The live system runs end to end from Binance to the ledger and the heal service (`python -m sentinalops.live`, see [`docs/live.md`](docs/live.md)), over an in-memory bus or Redpanda, with an Oracle Cloud deploy kit in `deploy/oracle/`. Next: champion candidates and evaluation on recorded data (chunks 26, 30, 31); see [`docs/ROADMAP.md`](docs/ROADMAP.md).
+> **Status:** data layer, live streaming (Binance feed to ledger, Kafka-ready bus), outcome verifier, self-healing loop, the model slot and the evaluation layer are built. `python -m sentinalops.training.evaluate` scores every model package against strong baselines with walk-forward, embargoed folds and per-fold label thresholds; first results on recorded data are in [`docs/results.md`](docs/results.md) (preliminary). Next: Platt-calibrated model versions, a 14-day evaluation and a cost-based alert threshold; see [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ---
 

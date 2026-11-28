@@ -8,7 +8,8 @@ calm and volatile regimes from `sentinalops.simulator.regimes`.
 pip install -e ".[dev]"
 make test                                   # pytest
 ruff check .                                # lint
-python -m sentinalops.training.train_baseline   # trains models/champion.joblib on the synthetic calm regime
+python -m sentinalops.training.train            # trains the configured model (model.name) into models/champion.joblib
+python -m sentinalops.training.evaluate --data-dir data/raw/binance   # compares every model on recorded data
 uvicorn sentinalops.serving.app:create_app --factory --reload     # API on :8000
 python scripts/smoke.py                          # scores a calm and a pre-stress tick, posts an outcome
 ```

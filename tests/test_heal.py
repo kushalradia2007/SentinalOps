@@ -357,7 +357,7 @@ def test_gate_fails_when_challenger_loses_to_persistence(calm_model):
     assert gate["passed"] is False and gate["value"] < 0 and not report.passed
 
 
-@pytest.mark.parametrize("name", ["gbm_v2", "lgbm_v1", "logit_v1"])
+@pytest.mark.parametrize("name", ["gbm_v2", "lgbm_v1", "logit_v1", "gbm_v3", "lgbm_v2", "logit_v2"])
 def test_heal_story_with_each_candidate_installed(tmp_path, name):
     from sentinalops import models
     from sentinalops.labels import average_precision
@@ -376,3 +376,12 @@ def test_heal_story_with_each_candidate_installed(tmp_path, name):
     promoted = [s.result.version for s in steps if s.result.action == "retrained_promoted"]
     assert promoted, actions
     assert all(reg.meta(v)["model_name"] == name for v in promoted)
+
+
+def test_older_eval_keeps_the_embargo_before_recent_training_rows():
+    table = S.market([("calm", 75), ("volatile", 60)], T0)  # older span not a multiple of 10 min
+    now = T0 + 135 * MIN
+    ts = assemble(table, now, CFG)
+    start = now - CFG.retrain_window_hours * 3_600_000
+    recent = ts.train[ts.train["ts_ms"] >= start]
+    assert ts.older_eval["ts_ms"].max() + CFG.split_embargo_seconds * 1000 < recent["ts_ms"].min()
