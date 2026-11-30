@@ -14,7 +14,7 @@ Unsupervised detectors are **model packages** like the forecasters. `fit` ignore
 |---|---|---|
 | `zscore_v1` | mean absolute z-score of spread, depth, imbalance, depth change, intensity and volatility | the simple statistical baseline |
 | `iforest_v1` | scikit-learn IsolationForest, 64 trees | tree count chosen for single-tick latency (200 trees: 44 ms p99) |
-| `ecod_v1`, `copod_v1` | PyOD ECOD / COPOD (parameter-free) | 2,000-row reference sample, since PyOD rescans its training data on every call |
+| `ecod_v1`, `copod_v1` | PyOD ECOD / COPOD (parameter-free) | fitted and verified with PyOD; scored by a fixed-reference ECDF (`models/common/ecdf_v1.py`) that equals PyOD's score for each single row (checked on every fit), in about 1 ms instead of 16 ms, with identical batch and live scores |
 | `autoencoder_v1` | PyTorch MLP 34→16→8→16→34, trained on calm ticks, early stopping on the newest 15% | inference in NumPy, so serving doesn't load torch |
 | `hst_v1` | River Half-Space Trees, learning one tick at a time | 8 key features, min-max scaled with training ranges |
 

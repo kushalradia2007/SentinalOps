@@ -91,3 +91,29 @@ def test_detectors_ignore_labels(calm):
     b = get_recipe("iforest_v1").fit(calm.assign(label=1 - calm["label"]), CFG, seed=0)
     X = calm[NAMES].head(200)
     np.testing.assert_allclose(a.predict_proba(X), b.predict_proba(X))
+
+
+@pytest.mark.parametrize("name,cls", [("ecod_v1", "ECOD"), ("copod_v1", "COPOD")])
+def test_fast_scoring_matches_pyod_row_by_row(name, cls, calm):
+    """Each live tick is scored against the fixed reference exactly as PyOD scores a single row."""
+    import importlib
+
+    model = get_recipe(name).fit(calm, CFG, seed=0)
+    det = model.detector
+    pyod_cls = getattr(importlib.import_module(f"pyod.models.{cls.lower()}"), cls)
+    ref = pyod_cls().fit(det.reference)
+    rows = model.transform(calm.iloc[-50:])
+    ours = det.score(rows)
+    theirs = np.array([ref.decision_function(r[None, :])[0] for r in rows])
+    np.testing.assert_allclose(ours, theirs, rtol=1e-9, atol=1e-9)
+    assert model.sentinal_fit_info_["pyod_max_abs_diff"] < 1e-9
+
+
+@pytest.mark.parametrize("name", ["ecod_v1", "copod_v1"])
+def test_batch_scores_equal_one_at_a_time(name, calm):
+    """PyOD folds a scored batch into its own ECDF; ours never does, so evaluation equals live."""
+    model = get_recipe(name).fit(calm, CFG, seed=0)
+    X = calm[NAMES].iloc[-200:]
+    batch = model.predict_proba(X)[:, 1]
+    single = np.array([model.predict_proba(X.iloc[[i]])[0, 1] for i in range(len(X))])
+    np.testing.assert_allclose(batch, single, rtol=0, atol=1e-12)
