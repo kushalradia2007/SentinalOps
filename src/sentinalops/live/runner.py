@@ -78,7 +78,12 @@ async def run_live(role: str, bus_kind: str, cfg: DomainConfig, settings: Settin
     bus = make_bus(bus_kind, settings)
     feed = None
     proc, verifier, ledger = build_components(roles, cfg, settings)
-    tasks, stats = await start_pipeline(bus, proc, verifier, ledger)
+    from sentinalops.live.drift import DriftMonitor
+    from sentinalops.live.pipeline import PipelineStats
+
+    drift = DriftMonitor(cfg) if proc is not None else None
+    drift_file = Path(settings.data_dir) / "drift.json"
+    tasks, stats = await start_pipeline(bus, proc, verifier, ledger, PipelineStats(drift=drift))
     if "feed" in roles:
         feed = BinanceFeed(bus, RecorderConfig(symbols=(cfg.symbol,), data_dir=data_dir), record=record)
 
@@ -92,6 +97,8 @@ async def run_live(role: str, bus_kind: str, cfg: DomainConfig, settings: Settin
         while True:
             await asyncio.sleep(health_interval_s)
             log.info("live health", extra=pipeline_health(proc, verifier, stats, bus, feed, registry_root))
+            if drift is not None and drift.enabled:
+                drift.save(drift_file)  # the heal service reads recent drift from here
 
     side.append(asyncio.create_task(health(), name="health"))
     feed_task = asyncio.create_task(feed.run(), name="feed") if feed is not None else None

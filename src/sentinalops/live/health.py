@@ -38,5 +38,7 @@ def pipeline_health(processor, verifier, stats, bus, feed, registry_root) -> dic
         out.update(feed_published=feed.published, feed_drops=feed.feed_drops, reconnects=r.reconnects,
                    gaps=r.gaps_written, duplicates=r.duplicates, malformed=r.malformed,
                    hook_errors=r.hook_errors)
+    if getattr(stats, "drift", None) is not None:
+        out["drift"] = stats.drift.summary()
     out["heal"] = last_heal_event(registry_root)
     return out

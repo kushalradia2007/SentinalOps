@@ -38,6 +38,7 @@ class PipelineStats:
     worker_errors: int = 0
     last_probability: float | None = None
     last_model_version: str | None = None
+    drift: object | None = None  # a DriftMonitor (live/drift.py), fed every processed tick
 
     def count(self, topic: str) -> None:
         self.published[topic] = self.published.get(topic, 0) + 1
@@ -45,6 +46,11 @@ class PipelineStats:
 
 async def publish_processor_outputs(bus: Bus, outputs: list, stats: PipelineStats) -> None:
     """Publish a processor's outputs; predictions carry their tick's features and a stable id."""
+    if stats.drift is not None and outputs:
+        try:
+            stats.drift.observe(outputs)
+        except Exception as e:  # noqa: BLE001 - monitoring must never stop scoring
+            log.warning("drift monitor failed", extra={"error": repr(e)[:200]})
     features: dict[int, dict[str, float]] = {}
     for topic, msg in outputs:
         if topic == FEATURES_TOPIC:
