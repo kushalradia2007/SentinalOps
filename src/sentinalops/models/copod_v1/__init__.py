@@ -22,7 +22,7 @@ class PyODCOPOD:
     def __init__(self, seed: int, reference_rows: int = REFERENCE_ROWS) -> None:
         self.seed, self.reference_rows = seed, reference_rows
 
-    def fit(self, X: np.ndarray) -> "PyODCOPOD":
+    def fit(self, X: np.ndarray) -> PyODCOPOD:
         from pyod.models.copod import COPOD
 
         if len(X) > self.reference_rows:

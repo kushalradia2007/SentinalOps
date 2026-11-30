@@ -98,7 +98,8 @@ def test_anomaly_extra_uses_cpu_only_torch_in_ci_and_setup():
     import tomllib
 
     root = KIT.parents[1]
-    extras = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["optional-dependencies"]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    extras = project["optional-dependencies"]
     assert {d.split(">")[0] for d in extras["anomaly"]} == {"pyod", "river", "torch"}
     cpu = "--extra-index-url https://download.pytorch.org/whl/cpu"
     assert cpu in (KIT / "setup.sh").read_text(encoding="utf-8")

@@ -22,7 +22,7 @@ class PyODECOD:
     def __init__(self, seed: int, reference_rows: int = REFERENCE_ROWS) -> None:
         self.seed, self.reference_rows = seed, reference_rows
 
-    def fit(self, X: np.ndarray) -> "PyODECOD":
+    def fit(self, X: np.ndarray) -> PyODECOD:
         from pyod.models.ecod import ECOD
 
         if len(X) > self.reference_rows:
