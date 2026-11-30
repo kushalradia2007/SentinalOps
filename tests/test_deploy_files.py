@@ -62,7 +62,7 @@ def test_monitor_renders_without_services(tmp_path):
 def test_setup_installs_only_aiokafka_not_the_stream_extra():
     text = (KIT / "setup.sh").read_text(encoding="utf-8")
     assert "[stream]" not in text  # faust-streaming is unused and a needless install risk on ARM
-    assert 'pip" install -q -e "$REPO" aiokafka' in text
+    assert 'pip" install -q -e "$REPO[anomaly]" aiokafka' in text
 
 
 @pytest.mark.parametrize("name", ["setup.sh", "monitor.sh", "sentinalops-live.service",
@@ -92,3 +92,15 @@ def test_monitor_shows_mlflow_service():
 def test_compose_mlflow_is_bound_to_localhost():
     compose = (KIT.parents[1] / "docker-compose.yml").read_text(encoding="utf-8")
     assert '"127.0.0.1:5000:5000"' in compose
+
+
+def test_anomaly_extra_uses_cpu_only_torch_in_ci_and_setup():
+    import tomllib
+
+    root = KIT.parents[1]
+    extras = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["optional-dependencies"]
+    assert {d.split(">")[0] for d in extras["anomaly"]} == {"pyod", "river", "torch"}
+    cpu = "--extra-index-url https://download.pytorch.org/whl/cpu"
+    assert cpu in (KIT / "setup.sh").read_text(encoding="utf-8")
+    ci = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert '.[dev,anomaly]' in ci and cpu in ci

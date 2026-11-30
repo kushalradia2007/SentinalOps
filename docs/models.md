@@ -47,6 +47,7 @@ Pickles refer to classes by import path. Never change a package once models trai
 | `gbm_v3` | shallow `HistGradientBoostingClassifier` (depth 4, 15 leaves, 200 rows per leaf, L2 5.0, no internal early stopping) on 34 + `derived_v2` | Platt-calibrated |
 | `lgbm_v2` | shallow, regularised LightGBM (depth 4, 15 leaves, 200 rows per leaf, 200 trees) on 34 + `derived_v2` | Platt-calibrated; same threading as `lgbm_v1` |
 | `logit_v2` | standardised logistic regression (C 0.5, no class weighting) on 34 + `derived_v2` | Platt-calibrated |
+| `zscore_v1`, `iforest_v1`, `ecod_v1`, `copod_v1`, `autoencoder_v1`, `hst_v1` | unsupervised anomaly detectors (see `docs/anomaly.md`) | labels ignored; score mapped to (0, 1); need the `[anomaly]` extra |
 
 **Two generations of calibration.** The v1 shell (`array_model_v1.py`) uses isotonic calibration, which turns scores into a few flat steps when positives are few, collapsing the top of the ranking. The v2 shell (`array_model_v2.py`) uses Platt scaling, `sigmoid(a * logit(p) + b)` with `a > 0`: it fixes the probabilities without changing the order, so AP, ROC-AUC and the operating points are exactly those of the raw model. Calibration is used only when the calibration slice (the newest 20% of training, after the embargo) holds at least 20 positive ticks **and** 8 separate stress episodes, because one episode alone yields up to 30 positive ticks. Otherwise the model is fitted uncalibrated, with the reason in `sentinal_fit_info_`.
 
