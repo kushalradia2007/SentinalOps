@@ -117,3 +117,47 @@ def test_evaluate_logs_parent_and_child_runs(tmp_path, monkeypatch):
     assert history and all(isinstance(m.step, int) for m in history)
     arts = {a.path for a in mlflow.MlflowClient(uri).list_artifacts(parents[0].info.run_id)}
     assert "results.md" in arts and "report.json" in arts
+
+
+def _heal_story(tmp_path, tracker):
+    from sentinalops.config import DomainConfig
+    from sentinalops.heal import controller as C
+    from sentinalops.heal.registry import ModelRegistry
+    from sentinalops.serving.ledger import Ledger
+    from sentinalops.simulator import heal_sim as S
+    from sentinalops.training.train_baseline import train
+
+    t0, base = 1_763_200_800_000, get_domain_config()
+    heal = {**base.heal.model_dump(), "metrics_window_minutes": 20, "min_matured_labels": 1500,
+            "cooldown_minutes": 20, "shadow_minutes": 20}
+    cfg = DomainConfig(**{**base.model_dump(), "retrain_window_hours": 1, "heal": heal})
+    model, ap = train(make_ticks("calm", 20_000, seed=7))
+    table = S.market([("calm", 90), ("volatile", 150)], t0)
+    reg, led = ModelRegistry(tmp_path / "reg"), Ledger(tmp_path / "l.sqlite")
+    c = C.HealController(cfg, led, reg, S.matured_table(table, 30), tracker=tracker)
+    c.bootstrap(model, ap, t0)
+    return S.run(cfg, table, reg, led, c, step_minutes=5)
+
+
+def test_heal_attempt_logged_with_gates(tmp_path):
+    uri = sqlite_uri(tmp_path)
+    steps = _heal_story(tmp_path, Tracker(uri, "sentinalops-heal"))
+    outcomes = [s.result.action for s in steps if s.result.action.startswith("retrained")]
+    runs = _runs(uri, "sentinalops-heal")
+    assert len(runs) == len(outcomes) >= 1
+    promoted = [r for r in runs if r.data.tags.get("outcome") == "promoted"]
+    assert promoted, [r.data.tags for r in runs]
+    run = promoted[0]
+    assert run.data.metrics["gate_beats_persistence_passed"] == 1.0
+    assert "gate_improves_current_regime_value" in run.data.metrics and "live_ap" in run.data.metrics
+    arts = {a.path for a in mlflow.MlflowClient(uri).list_artifacts(run.info.run_id)}
+    assert {"gate_report.md", "gate_report.json"} <= arts
+    exp = mlflow.MlflowClient(uri).get_experiment_by_name("sentinalops-heal")
+    models = mlflow.MlflowClient(uri).search_logged_models([exp.experiment_id])
+    assert any(m.source_run_id == run.info.run_id for m in models)  # MLflow 3: models link to runs
+    assert run.data.tags["sentinal_version"].startswith("v")
+
+
+def test_heal_works_when_mlflow_is_down(tmp_path):
+    steps = _heal_story(tmp_path, Tracker("http://127.0.0.1:9", "sentinalops-heal", timeout_s=1))
+    assert any(s.result.action == "retrained_promoted" for s in steps)
