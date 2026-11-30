@@ -69,3 +69,26 @@ def test_setup_installs_only_aiokafka_not_the_stream_extra():
                                   "sentinalops-heal.service", "redpanda-compose.yml"])
 def test_linux_files_have_unix_line_endings(name):
     assert b"\r" not in (KIT / name).read_bytes(), f"{name} has CRLF line endings"
+
+
+def test_mlflow_unit_is_local_only_and_restarts():
+    text = (KIT / "sentinalops-mlflow.service").read_text(encoding="utf-8")
+    assert "Restart=always" in text and "--host 127.0.0.1" in text and "--port 5000" in text
+    assert "sqlite:////var/lib/sentinalops/mlflow/mlflow.db" in text
+    assert b"\r" not in (KIT / "sentinalops-mlflow.service").read_bytes()
+
+
+def test_setup_mlflow_option_installs_and_points_services_at_it():
+    text = (KIT / "setup.sh").read_text(encoding="utf-8")
+    assert "--mlflow) MLFLOW=1" in text
+    assert "MLFLOW_TRACKING_URI=$MLFLOW_URI" in text and "http://127.0.0.1:5000" in text
+    assert "sentinalops-mlflow" in text and '"mlflow>=3.10,<4"' in text
+
+
+def test_monitor_shows_mlflow_service():
+    assert "sentinalops-mlflow" in load("monitor").UNITS
+
+
+def test_compose_mlflow_is_bound_to_localhost():
+    compose = (KIT.parents[1] / "docker-compose.yml").read_text(encoding="utf-8")
+    assert '"127.0.0.1:5000:5000"' in compose

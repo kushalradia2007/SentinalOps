@@ -176,7 +176,7 @@ class Settings(BaseModel):
     log_level: str = "INFO"
     alert_threshold: float | None = Field(None, ge=0, le=1)  # overrides the domain config
     kafka_broker: str = "localhost:9092"
-    mlflow_tracking_uri: str = "http://localhost:5000"
+    mlflow_tracking_uri: str = ""  # empty = tracking off (MLflow is optional, see docs/mlflow.md)
     redis_url: str = "redis://localhost:6379"
 
     @classmethod

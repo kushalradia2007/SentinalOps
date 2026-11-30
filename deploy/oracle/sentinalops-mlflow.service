@@ -1,0 +1,15 @@
+[Unit]
+Description=SentinalOps MLflow tracking server and model registry (local only; open it over an SSH tunnel)
+After=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=/var/lib/sentinalops/mlflow
+ExecStart=/opt/sentinalops/venv/bin/mlflow server --host 127.0.0.1 --port 5000 --backend-store-uri sqlite:////var/lib/sentinalops/mlflow/mlflow.db --artifacts-destination /var/lib/sentinalops/mlflow/artifacts --workers 1
+Restart=always
+RestartSec=10
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

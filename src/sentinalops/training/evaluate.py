@@ -232,6 +232,40 @@ def render_markdown(report: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def log_evaluation(report: dict, report_md: Path) -> None:
+    """One MLflow parent run per evaluation and a child run per model (no-op unless tracking is on)."""
+    from sentinalops.tracking import get_tracker
+
+    tracker = get_tracker("sentinalops-evaluate")
+    scored = [f for f in report["folds"] if "results" in f]
+    with tracker.run("evaluate", tags={"preliminary": str(report["preliminary"])}):
+        tracker.log_params({k: report[k] for k in ("rows", "span_hours", "preliminary", "stress_share",
+                                                   "n_folds", "min_train_hours", "embargo_s")}
+                           | {"models": ",".join(report["models"]), "scored_folds": len(scored)})
+        for f in scored:
+            tracker.log_metrics({"depth_fraction": f["label_params"]["depth_fraction"],
+                                 "test_positive_rate": f["base_rate"]["positive_rate"],
+                                 "test_episodes": f["base_rate"]["episodes"]}, step=f["fold"])
+        tracker.log_artifact(report_md)
+        tracker.log_dict(report, "report.json")
+        for name in report["models"]:
+            with tracker.run(name, tags={"model": name}, nested=True):
+                summary = report["summary"].get(name) or {}
+                tracker.log_metrics({f"{k}_{s}": v[s] for k, v in summary.items() if v
+                                     for s in ("mean", "std")})
+                for f in scored:
+                    r = f["results"].get(name)
+                    if r:
+                        tracker.log_metrics({"fold_ap": r["ap"], "fold_lift": r["lift"],
+                                             "fold_brier": r["brier"],
+                                             "fold_recall_1pct": r["at_1pct_fpr"]["recall"],
+                                             "fold_caught_1pct": r["at_1pct_fpr"]["episodes_caught_share"]},
+                                            step=f["fold"])
+                lat = report["latency"].get(name)
+                if lat:
+                    tracker.log_metrics({"latency_p50_ms": lat["p50"], "latency_p99_ms": lat["p99"]})
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description="Evaluate models on recorded data (walk-forward, embargoed)")
     ap.add_argument("--data-dir", default="data/raw/binance")
@@ -262,6 +296,7 @@ def main(argv: list[str] | None = None) -> None:
     out = Path(args.json_dir) / f"eval-{datetime.now(UTC):%Y%m%dT%H%M%SZ}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
+    log_evaluation(report, Path(args.report))
     print(md)
     print(f"wrote {args.report} and {out}")
 

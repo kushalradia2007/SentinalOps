@@ -93,6 +93,22 @@ def main(argv: list[str] | None = None) -> None:
     joblib.dump(model, tmp)
     os.replace(tmp, out)
     print(f"model={name} holdout_ap={holdout_ap:.4f} rows={n} out={out}")
+    log_training_run(model, name, params, holdout_ap, n, args.data, args.seed)
+
+
+def log_training_run(model, name: str, params: dict, holdout_ap: float, rows: int, data: str,
+                     seed: int) -> None:
+    """Record the training run in MLflow (a no-op unless MLFLOW_TRACKING_URI is set)."""
+    from sentinalops.tracking import get_tracker
+
+    tracker = get_tracker("sentinalops-train")
+    with tracker.run(f"train-{name}", tags={"model": name}):
+        tracker.log_params({"model": name, "data": data, "rows": rows, "seed": seed,
+                            **{f"param.{k}": v for k, v in params.items()}})
+        tracker.log_metrics({"holdout_ap": holdout_ap})
+        tracker.log_dict(getattr(model, "sentinal_fit_info_", None) or {}, "fit_info.json")
+        tracker.log_model(model, tags={"sentinal_model_name": name,
+                                       "sentinal_model_params": json.dumps(params)})
 
 
 if __name__ == "__main__":

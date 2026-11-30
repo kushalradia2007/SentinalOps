@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -40,9 +41,20 @@ class RegistryState:
 
 
 class ModelRegistry:
-    def __init__(self, root: str | Path) -> None:
+    def __init__(self, root: str | Path, on_event: Callable[[str, dict], None] | None = None) -> None:
+        """``on_event(kind, details)`` is called after each write (e.g. the MLflow mirror). Its
+        failures are logged and never undo or block the write: this registry stays in charge."""
         self.root = Path(root)
+        self.on_event = on_event
         (self.root / "versions").mkdir(parents=True, exist_ok=True)
+
+    def _emit(self, kind: str, **details) -> None:
+        if self.on_event is None:
+            return
+        try:
+            self.on_event(kind, details)
+        except Exception as e:  # noqa: BLE001 - a mirror must never break the registry
+            log.warning("registry event hook failed", extra={"kind": kind, "error": repr(e)[:300]})
 
     # ---- paths and state ---------------------------------------------------------------------
     @property
@@ -95,6 +107,7 @@ class ModelRegistry:
         s.versions[version] = {**meta, "registered_at_ms": now_ms}
         s.events.append({"ts_ms": now_ms, "kind": "register", "version": version})
         self._save(s)
+        self._emit("register", version=version, model=model, meta=s.versions[version])
         return version
 
     def promote(self, version: str, now_ms: int, reason: str, shadow_ms: int = 0) -> None:
@@ -115,6 +128,7 @@ class ModelRegistry:
                          "reason": reason})
         self._save(s)
         log.info("model promoted", extra={"version": version, "from": previous, "reason": reason})
+        self._emit("promote", version=version, previous=previous, shadow=s.shadow)
 
     def end_shadow(self, now_ms: int) -> None:
         s = self.state()
@@ -124,6 +138,7 @@ class ModelRegistry:
         s.events.append({"ts_ms": now_ms, "kind": "shadow_end", "version": s.champion, "shadow": s.shadow})
         s.shadow, s.shadow_until_ms = None, None
         self._save(s)
+        self._emit("shadow_end", version=s.champion)
 
     def rollback(self, now_ms: int, reason: str) -> str:
         """Restore the shadow (previous) champion. Returns the restored version."""
@@ -137,9 +152,11 @@ class ModelRegistry:
         s.events.append({"ts_ms": now_ms, "kind": "rollback", "version": good, "from": bad, "reason": reason})
         self._save(s)
         log.warning("model rolled back", extra={"version": good, "from": bad, "reason": reason})
+        self._emit("rollback", version=good, previous=bad)
         return good
 
     def log_event(self, now_ms: int, kind: str, **details) -> None:
         s = self.state()
         s.events.append({"ts_ms": now_ms, "kind": kind, **details})
         self._save(s)
+        self._emit(kind, **details)

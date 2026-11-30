@@ -36,12 +36,13 @@ DAY_MS = 86_400_000
 
 class HealService:
     def __init__(self, cfg: DomainConfig, ledger: Ledger, registry: ModelRegistry, replay_days: float = 7,
-                 seed: int = 0) -> None:
+                 seed: int = 0, tracker=None) -> None:
         self.cfg, self.ledger, self.registry = cfg, ledger, registry
         lookback = int(cfg.retrain_window_hours * 3_600_000 + replay_days * DAY_MS)
         names = cfg.feature_names
         self.controller = HealController(cfg, ledger, registry,
-                                         lambda now: ledger_table(ledger, now - lookback, now, names), seed)
+                                         lambda now: ledger_table(ledger, now - lookback, now, names), seed,
+                                         tracker=tracker)
         self.last: TickResult | None = None
 
     def bootstrap_if_needed(self, now_ms: int) -> str | None:
@@ -83,7 +84,20 @@ async def run_heal(
     cfg: DomainConfig, settings: Settings, interval_min: float, health_interval_s: float
 ) -> None:
     ledger = Ledger(Path(settings.data_dir) / "ledger.sqlite")
-    service = HealService(cfg, ledger, ModelRegistry(Path(settings.model_path).parent))
+    from sentinalops.tracking import get_tracker
+
+    tracker = get_tracker("sentinalops-heal", settings)
+    from sentinalops.heal.mlflow_mirror import RegistryMirror
+
+    mirror = RegistryMirror(get_tracker("sentinalops-registry", settings))
+    registry = ModelRegistry(Path(settings.model_path).parent, on_event=mirror)
+    if tracker.enabled:  # catch up on anything registered while MLflow was off or down
+        try:
+            for change in mirror.sync(registry):
+                log.info("mlflow registry sync", extra={"change": change})
+        except Exception as e:  # noqa: BLE001 - MLflow must never stop the heal service
+            log.warning("mlflow registry sync failed", extra={"error": repr(e)[:300]})
+    service = HealService(cfg, ledger, registry, tracker=tracker)
     stop = asyncio.Event()
     _install_stop(stop)
     log.info("heal service started", extra={"interval_min": interval_min,
