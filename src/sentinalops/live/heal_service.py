@@ -87,7 +87,17 @@ async def run_heal(
     from sentinalops.tracking import get_tracker
 
     tracker = get_tracker("sentinalops-heal", settings)
-    service = HealService(cfg, ledger, ModelRegistry(Path(settings.model_path).parent), tracker=tracker)
+    from sentinalops.heal.mlflow_mirror import RegistryMirror
+
+    mirror = RegistryMirror(get_tracker("sentinalops-registry", settings))
+    registry = ModelRegistry(Path(settings.model_path).parent, on_event=mirror)
+    if tracker.enabled:  # catch up on anything registered while MLflow was off or down
+        try:
+            for change in mirror.sync(registry):
+                log.info("mlflow registry sync", extra={"change": change})
+        except Exception as e:  # noqa: BLE001 - MLflow must never stop the heal service
+            log.warning("mlflow registry sync failed", extra={"error": repr(e)[:300]})
+    service = HealService(cfg, ledger, registry, tracker=tracker)
     stop = asyncio.Event()
     _install_stop(stop)
     log.info("heal service started", extra={"interval_min": interval_min,
