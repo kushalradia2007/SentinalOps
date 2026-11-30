@@ -223,7 +223,9 @@ def render_markdown(report: dict) -> str:
                   "|---|---|---|---|---|---|---|---|"]
         for name, r in f["results"].items():
             a, o = r["at_alert"], r["at_1pct_fpr"]
-            cal = "–" if not r.get("fit_info") else ("yes" if r["fit_info"]["calibrated"] else "no")
+            info = r.get("fit_info") or {}
+            cal = ("unsupervised" if info.get("unsupervised") else
+                   "–" if "calibrated" not in info else ("yes" if info["calibrated"] else "no"))
             at_alert = f"{_f(a['precision'], 2)} / {_f(a['recall'], 2)} / {_f(a['false_alarms_per_hour'], 1)}"
             at_fpr = (f"{_f(o['recall'], 2)} / {_f(o['episodes_caught_share'], 2)} / "
                       f"{_f(o['median_lead_s'], 0)}")
