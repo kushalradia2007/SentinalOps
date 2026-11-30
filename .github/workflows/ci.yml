@@ -18,7 +18,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
       - name: Install
-        run: pip install -e ".[dev]"
+        run: pip install -e ".[dev,anomaly]" --extra-index-url https://download.pytorch.org/whl/cpu
       - name: Lint
         run: ruff check .
       - name: Test

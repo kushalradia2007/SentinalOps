@@ -124,3 +124,16 @@ def test_persistence_offline_keeps_order_beyond_the_training_range():
     test = np.array([0.0, 0.2, 0.4])  # all thinner than anything seen in training
     s = E._smooth_score(train, test)
     assert np.all(np.diff(s) > 0) and np.all((s > 0) & (s < 1))
+
+
+def test_report_renders_unsupervised_detectors():
+    report = _report()
+    op = {"threshold": 0.5, "alerts": 0, "precision": None, "recall": None, "false_alarms_per_hour": 0.0,
+          "episodes": 3, "episodes_caught_share": None, "median_lead_s": None}
+    result = {"ap": 0.1, "lift": 2.0, "roc_auc": 0.6, "brier": 0.2, "at_alert": op,
+              "at_1pct_fpr": {**op, "oracle": True}, "fit_info": {"unsupervised": True, "trained_rows": 10}}
+    report["folds"] = [{"fold": 0, "test": ["a", "b"], "label_params": {"depth_fraction": 0.3,
+                        "spread_multiple": 3.0, "use_spread": False}, "test_rows": 10, "test_positives": 1,
+                        "base_rate": {"episodes": 1}, "verdict": [], "results": {"iforest_v1": result}}]
+    md = E.render_markdown(report)
+    assert "| iforest_v1 |" in md and "unsupervised" in md
