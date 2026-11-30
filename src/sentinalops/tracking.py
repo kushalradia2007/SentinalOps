@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import math
 import os
 import tempfile
@@ -92,7 +93,10 @@ class Tracker:
             raise
         finally:
             try:
-                mlf.end_run(status=status)
+                # MLflow prints a run link (with an emoji) to the console; a non-UTF-8 console
+                # (Windows cp1252) cannot encode it, so capture that output instead.
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    mlf.end_run(status=status)
             except Exception as e:  # noqa: BLE001
                 self._fail("end_run", e)
 

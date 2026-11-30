@@ -161,3 +161,25 @@ def test_heal_attempt_logged_with_gates(tmp_path):
 def test_heal_works_when_mlflow_is_down(tmp_path):
     steps = _heal_story(tmp_path, Tracker("http://127.0.0.1:9", "sentinalops-heal", timeout_s=1))
     assert any(s.result.action == "retrained_promoted" for s in steps)
+
+
+def test_console_that_cannot_print_mlflows_emoji_does_not_pause_tracking(tmp_path, monkeypatch):
+    """Against an HTTP server MLflow prints a run link with an emoji; a cp1252 console can't encode it."""
+    import io
+    import sys
+
+    real_end = mlflow.end_run
+
+    def end_run_that_prints(*a, **k):
+        print("\U0001f3c3 View run at http://example")  # what MLflow does for HTTP tracking URIs
+        return real_end(*a, **k)
+
+    monkeypatch.setattr(mlflow, "end_run", end_run_that_prints)
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="cp1252"))
+    t = Tracker(sqlite_uri(tmp_path), "sentinalops-test")
+    with t.run("r1"):
+        pass
+    with t.run("r2") as second:
+        t.log_metrics({"m": 1.0})
+    assert second is not None, "tracking must not be paused by a console encoding error"
+    assert mlflow.MlflowClient(sqlite_uri(tmp_path)).get_run(second).data.metrics == {"m": 1.0}
