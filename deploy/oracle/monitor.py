@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 STATE = Path(os.environ.get("SENTINALOPS_STATE", "/var/lib/sentinalops"))
-UNITS = ("sentinalops-live", "sentinalops-heal")
+UNITS = ("sentinalops-live", "sentinalops-heal", "sentinalops-mlflow")
 
 
 def journal(unit: str) -> str:

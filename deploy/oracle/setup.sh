@@ -3,6 +3,7 @@
 #
 #   bash setup.sh                 # in-memory bus, no Parquet archive
 #   bash setup.sh --record        # also archive raw rows (a backup recorder)
+#   bash setup.sh --mlflow        # MLflow tracking server + model registry on 127.0.0.1:5000
 #   bash setup.sh --redpanda      # Docker + Redpanda (3 GB reserved) and --bus kafka
 #
 # Nothing on the system changes until the Binance pre-flight check has passed.
@@ -16,10 +17,12 @@ VENV="$BASE/venv"
 STATE=/var/lib/sentinalops
 RECORD=0
 REDPANDA=0
+MLFLOW=0
 for arg in "$@"; do
   case "$arg" in
     --record) RECORD=1 ;;
     --redpanda) REDPANDA=1 ;;
+    --mlflow) MLFLOW=1 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -43,7 +46,8 @@ fi
 echo "== 3/7 python environment"
 [ -x "$VENV/bin/python" ] || python3 -m venv "$VENV"
 "$VENV/bin/pip" install -q --upgrade pip
-"$VENV/bin/pip" install -q -e "$REPO" aiokafka   # aiokafka for --bus kafka; nothing else needed
+"$VENV/bin/pip" install -q -e "$REPO" aiokafka   # aiokafka for --bus kafka
+[ "$MLFLOW" = 1 ] && "$VENV/bin/pip" install -q "mlflow>=3.10,<4"
 
 echo "== 4/7 pre-flight: can this VM receive Binance data?"
 if ! "$VENV/bin/python" "$REPO/deploy/oracle/preflight.py" --seconds 10; then
@@ -77,6 +81,11 @@ if [ "$REDPANDA" = 1 ]; then
 fi
 
 echo "== 6/7 configuration and services"
+MLFLOW_URI=""
+if [ "$MLFLOW" = 1 ]; then
+  MLFLOW_URI="http://127.0.0.1:5000"
+  sudo mkdir -p "$STATE/mlflow/artifacts" && sudo chown -R "$ME":"$ME" "$STATE/mlflow"
+fi
 FLAGS=""
 [ "$RECORD" = 1 ] && FLAGS="--record"
 sudo tee /etc/sentinalops.env >/dev/null <<EOF
@@ -85,13 +94,25 @@ DATA_DIR=$STATE/data
 DOMAIN_CONFIG=$REPO/configs/domain_liquidity.yaml
 LOG_LEVEL=INFO
 KAFKA_BROKER=127.0.0.1:9092
+MLFLOW_TRACKING_URI=$MLFLOW_URI
+MLFLOW_DISABLE_AGENT_HINT=1
 SENTINALOPS_BUS=$BUS
 SENTINALOPS_LIVE_FLAGS=$FLAGS
 EOF
-for unit in sentinalops-live sentinalops-heal; do
+UNITS="sentinalops-live sentinalops-heal"
+[ "$MLFLOW" = 1 ] && UNITS="sentinalops-mlflow $UNITS"
+for unit in $UNITS; do
   sed "s/__USER__/$ME/" "$REPO/deploy/oracle/$unit.service" | sudo tee "/etc/systemd/system/$unit.service" >/dev/null
 done
 sudo systemctl daemon-reload
+if [ "$MLFLOW" = 1 ]; then
+  sudo systemctl enable sentinalops-mlflow && sudo systemctl restart sentinalops-mlflow
+  echo "waiting for MLflow on 127.0.0.1:5000"
+  for _ in $(seq 1 60); do
+    if (exec 3<>/dev/tcp/127.0.0.1/5000) 2>/dev/null; then break; fi
+    sleep 2
+  done
+fi
 sudo systemctl enable sentinalops-live sentinalops-heal
 sudo systemctl restart sentinalops-live sentinalops-heal
 chmod +x "$REPO/deploy/oracle/monitor.sh"
