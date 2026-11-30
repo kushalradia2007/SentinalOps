@@ -76,3 +76,44 @@ def test_mlflow_missing_means_noop(monkeypatch, model):
     t = Tracker("sqlite:///whatever.db", "x")
     assert not t.enabled and t.log_model(model) is None
 
+
+
+def _runs(uri, experiment):
+    client = mlflow.MlflowClient(uri)
+    exp = client.get_experiment_by_name(experiment)
+    return [] if exp is None else client.search_runs([exp.experiment_id])
+
+
+def test_train_cli_logs_run_and_model(tmp_path, monkeypatch):
+    from sentinalops.training import train
+
+    uri = sqlite_uri(tmp_path)
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", uri)
+    train.main(["--rows", "3000", "--out", str(tmp_path / "champion.joblib")])
+    [run] = _runs(uri, "sentinalops-train")
+    assert run.data.params["model"] == "gbm_v1" and "holdout_ap" in run.data.metrics
+    assert run.data.tags.get("model.sentinal_model_name") == "gbm_v1"
+
+
+def test_evaluate_logs_parent_and_child_runs(tmp_path, monkeypatch):
+    from pipeline_helpers import H0, make_events, write_recording
+    from sentinalops.training import evaluate
+
+    uri = sqlite_uri(tmp_path)
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", uri)
+    depth, trades = make_events(H0, 4 * 3600, stress=((2000, 60), (6000, 60), (9000, 60)), seed=9)
+    write_recording(tmp_path / "raw", depth, trades)
+    evaluate.main(["--data-dir", str(tmp_path / "raw"), "--table-dir", str(tmp_path / "features"),
+                   "--models", "persistence_v1,logit_v2", "--folds", "2", "--min-train-hours", "1",
+                   "--report", str(tmp_path / "results.md"), "--json-dir", str(tmp_path / "reports")])
+    runs = _runs(uri, "sentinalops-evaluate")
+    parents = [r for r in runs if "mlflow.parentRunId" not in r.data.tags]
+    children = [r for r in runs if "mlflow.parentRunId" in r.data.tags]
+    assert len(parents) == 1 and parents[0].data.params["preliminary"] == "True"
+    names = {c.data.tags["model"] for c in children}
+    assert {"persistence_v1", "logit_v2", "base_rate", "persistence_offline"} <= names
+    child = next(c for c in children if c.data.tags["model"] == "logit_v2")
+    history = mlflow.MlflowClient(uri).get_metric_history(child.info.run_id, "fold_ap")
+    assert history and all(isinstance(m.step, int) for m in history)
+    arts = {a.path for a in mlflow.MlflowClient(uri).list_artifacts(parents[0].info.run_id)}
+    assert "results.md" in arts and "report.json" in arts

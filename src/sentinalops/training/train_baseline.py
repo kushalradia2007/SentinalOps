@@ -57,14 +57,9 @@ def main(argv: list[str] | None = None) -> None:
     joblib.dump(model, tmp)
     os.replace(tmp, out)
     print(f"champion saved to {out}  (calm-regime AP={ap:.3f})")
-    try:
-        import mlflow
+    from sentinalops.training.train import log_training_run
 
-        with mlflow.start_run(run_name="champion-baseline"):
-            mlflow.log_metric("avg_precision", ap)
-            mlflow.sklearn.log_model(model, "model")
-    except Exception as e:  # MLflow is optional locally
-        print(f"(mlflow skipped: {e.__class__.__name__})")
+    log_training_run(model, "gbm_v1", {}, ap, args.rows, "synthetic", 0)
 
 
 if __name__ == "__main__":
