@@ -21,6 +21,12 @@ _RECIPES: dict[str, str] = {
     "gbm_v3": "sentinalops.models.gbm_v3:recipe",
     "lgbm_v2": "sentinalops.models.lgbm_v2:recipe",
     "logit_v2": "sentinalops.models.logit_v2:recipe",
+    "zscore_v1": "sentinalops.models.zscore_v1:recipe",
+    "iforest_v1": "sentinalops.models.iforest_v1:recipe",
+    "ecod_v1": "sentinalops.models.ecod_v1:recipe",
+    "copod_v1": "sentinalops.models.copod_v1:recipe",
+    "autoencoder_v1": "sentinalops.models.autoencoder_v1:recipe",
+    "hst_v1": "sentinalops.models.hst_v1:recipe",
 }
 
 
