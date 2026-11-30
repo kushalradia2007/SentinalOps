@@ -14,8 +14,8 @@ dependencies = [
 
 [project.optional-dependencies]
 stream = ["aiokafka", "httpx"]
-mlops = ["mlflow", "evidently", "prefect", "feast[redis]"]
-dev = ["pytest", "ruff", "httpx", "aiokafka"]  # aiokafka: KafkaBus tests
+mlops = ["mlflow>=3.10,<4", "evidently", "prefect", "feast[redis]"]
+dev = ["pytest", "ruff", "httpx", "aiokafka", "mlflow>=3.10,<4"]  # aiokafka: KafkaBus tests
 
 [tool.setuptools.packages.find]
 where = ["src"]
