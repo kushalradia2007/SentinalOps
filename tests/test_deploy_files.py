@@ -104,7 +104,7 @@ def test_anomaly_extra_uses_cpu_only_torch_in_ci_and_setup():
     cpu = "--extra-index-url https://download.pytorch.org/whl/cpu"
     assert cpu in (KIT / "setup.sh").read_text(encoding="utf-8")
     ci = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert '.[dev,anomaly,explain,drift]' in ci and cpu in ci
+    assert '.[dev,anomaly,explain,drift,featurestore]' in ci and cpu in ci
 
 
 def test_drift_extra_holds_pandas_below_3_and_telemetry_is_off():
@@ -117,3 +117,27 @@ def test_drift_extra_holds_pandas_below_3_and_telemetry_is_off():
     assert not any(d.startswith("evidently") for d in extras["mlops"])
     setup = (KIT / "setup.sh").read_text(encoding="utf-8")
     assert "ITERATIVE_DO_NOT_TRACK=1" in setup and "DO_NOT_TRACK=1" in setup
+
+
+def test_setup_feast_option_runs_a_local_cache_only_redis():
+    text = (KIT / "setup.sh").read_text(encoding="utf-8")
+    assert "--feast) FEAST=1" in text and '"$REPO[featurestore]"' in text
+    wanted = ("bind 127.0.0.1", "maxmemory 64mb", "maxmemory-policy allkeys-lru", 'save ""', "appendonly no")
+    for line in wanted:
+        assert line in text
+    assert "FEAST_ONLINE=$FEAST_ONLINE" in text and "FEAST_USAGE=False" in text
+    assert "redis-server" in load("monitor").UNITS
+
+
+def test_featurestore_extra_matches_mlops_and_compose_redis_is_local():
+    import tomllib
+
+    root = KIT.parents[1]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    extras = project["optional-dependencies"]
+    feast = [d for d in extras["featurestore"] if d.startswith("feast")]
+    assert feast and feast == [d for d in extras["mlops"] if d.startswith("feast")]
+    assert "pandas<3" in extras["featurestore"]
+    compose = (root / "docker-compose.yml").read_text(encoding="utf-8")
+    assert '"127.0.0.1:6379:6379"' in compose and "FEAST_ONLINE: redis" in compose
+    assert 'FEAST_USAGE: "False"' in compose

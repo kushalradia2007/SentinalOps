@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 STATE = Path(os.environ.get("SENTINALOPS_STATE", "/var/lib/sentinalops"))
-UNITS = ("sentinalops-live", "sentinalops-heal", "sentinalops-mlflow")
+UNITS = ("sentinalops-live", "sentinalops-heal", "sentinalops-mlflow", "redis-server")
 
 
 def journal(unit: str) -> str:
@@ -96,6 +96,9 @@ def render(data_dir: Path = STATE / "data", models_dir: Path = STATE / "models",
                 f"drops {h.get('feed_drops', 0)}  bus drops {sum(h.get('bus_drops', {}).values())}",
                 f"ledger      : written {h.get('ledger_predictions', 0):,} predictions, "
                 f"{h.get('ledger_outcomes', 0):,} outcomes, errors {h.get('ledger_errors', 0)}"]
+        fs = h.get("feature_store")
+        if fs:
+            out.append(f"feature st. : {fs.get('writes', 0):,} online writes, errors {fs.get('errors', 0)}")
     else:
         out.append("no health line yet (first one ~60 s after start)")
 
