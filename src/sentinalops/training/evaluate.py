@@ -121,13 +121,15 @@ def evaluate(table: pd.DataFrame, ref: pd.DataFrame, gaps: np.ndarray, cfg: Doma
         t_ms, tto = test["ts_ms"].to_numpy(np.int64), test["time_to_onset_s"].to_numpy(float)
         scores = {"base_rate": np.full(len(test), train["label"].mean())}
         depth_ratio = ref["depth_ratio"]
-        scores["persistence_offline"] = _smooth_score(
-            -depth_ratio.reindex(train["ts_ms"]).to_numpy(float), -depth_ratio.reindex(t_ms).to_numpy(float))
+        train_ratio = -depth_ratio.reindex(train["ts_ms"]).to_numpy(float)
+        scores["persistence_offline"] = _smooth_score(train_ratio, -depth_ratio.reindex(t_ms).to_numpy(float))
+        train_scores = {"persistence_offline": _smooth_score(train_ratio, train_ratio)}
         results, fit_info = {}, {}
         for name in models:
             model = get_recipe(name).fit(train, cfg, seed=0)
             check_fitted(model, cfg)
             scores[name] = model.predict_proba(test[names])[:, 1]
+            train_scores[name] = model.predict_proba(train[names])[:, 1]
             fit_info[name] = getattr(model, "sentinal_fit_info_", None)
             last_fitted[name] = model
         for name, p in scores.items():
@@ -135,6 +137,9 @@ def evaluate(table: pd.DataFrame, ref: pd.DataFrame, gaps: np.ndarray, cfg: Doma
             results[name] = {**summary, "fit_info": fit_info.get(name)}
             if name in BASELINES:  # rank scores, not probabilities: a reliability table means nothing
                 results[name].pop("reliability")
+            if name in train_scores:  # tier thresholds from training scores, episodes replayed on test
+                results[name]["alerts"] = replay_alerts(p, t_ms, y, tto, train_scores[name],
+                                                        cfg.alert_policy)
         entry["results"] = results
         report["folds"].append(entry)
 
@@ -151,6 +156,54 @@ def evaluate(table: pd.DataFrame, ref: pd.DataFrame, gaps: np.ndarray, cfg: Doma
     return _clean(report)
 
 
+def replay_alerts(p, ts_ms, y, time_to_onset_s, train_scores, policy) -> dict:
+    """Alert episodes the live policy would have raised on these test scores, graded per tier.
+
+    Tier thresholds are the budget quantiles of the *training* scores (fixed during the replay). An
+    episode is a ``hit`` if a positive (stress-onset) row lies in it; its lead is the time from the
+    episode's start to the earliest onset it warned about. Episodes are counted under their top tier.
+    """
+    from types import SimpleNamespace
+
+    from sentinalops.live.alerts import AlertManager, TierThresholds
+
+    manager = AlertManager(policy, "replay", thresholds=TierThresholds(policy).fit(train_scores), learn=False)
+    order = np.argsort(np.asarray(ts_ms), kind="stable")
+    ts, pr = np.asarray(ts_ms, np.int64)[order], np.asarray(p, float)[order]
+    yy, tto = np.asarray(y, float)[order], np.asarray(time_to_onset_s, float)[order]
+    for t, prob in zip(ts, pr, strict=True):
+        manager.update(SimpleNamespace(probability=float(prob), ts_ms=int(t), model_version="replay"), {})
+    episodes: dict[str, dict] = {}
+    for e in manager.history:
+        ep = episodes.setdefault(e.alert_id, {"start": e.ts_ms, "end": None, "tier": e.tier})
+        if e.kind == "escalate":
+            ep["tier"] = e.tier
+        if e.kind == "close":
+            ep["end"] = e.ts_ms
+    hours = (int(ts.max()) - int(ts.min()) + 1000) / 3_600_000 if len(ts) else 0.0
+    tiers = [t.name for t in policy.tiers] + ["all"]
+    out = {name: {"episodes": 0, "hits": 0, "false_alarms": 0, "leads": []} for name in tiers}
+    for ep in episodes.values():
+        end = ep["end"] if ep["end"] is not None else int(ts.max())
+        inside = (ts >= ep["start"]) & (ts <= end) & (yy == 1)
+        hit = bool(inside.any())
+        for name in (ep["tier"], "all"):
+            o = out[name]
+            o["episodes"] += 1
+            if hit:
+                o["hits"] += 1
+                onset = (ts[inside] + tto[inside] * 1000).min()
+                o["leads"].append((onset - ep["start"]) / 1000)
+            else:
+                o["false_alarms"] += 1
+    for o in out.values():
+        leads = o.pop("leads")
+        o["precision"] = o["hits"] / o["episodes"] if o["episodes"] else None
+        o["false_alarms_per_hour"] = o["false_alarms"] / hours if hours else None
+        o["median_lead_s"] = float(np.median(leads)) if leads else None
+    return out
+
+
 def _iso(ms: int) -> str:
     return datetime.fromtimestamp(ms / 1000, UTC).strftime("%Y-%m-%d %H:%M")
 
@@ -159,14 +212,18 @@ def _summary(report: dict) -> dict:
     out = {}
     scored = [f for f in report["folds"] if "results" in f]
     for name in report["models"]:
-        vals = {"ap": [], "lift": [], "brier": [], "recall_1pct": [], "caught_1pct": []}
+        vals = {"ap": [], "lift": [], "brier": [], "recall_1pct": [], "caught_1pct": [],
+                "alert_precision": [], "alert_fa_per_hour": []}
         for f in scored:
             r = f["results"].get(name)
             if not r:
                 continue
             for key, v in (("ap", r["ap"]), ("lift", r["lift"]), ("brier", r["brier"]),
                            ("recall_1pct", r["at_1pct_fpr"]["recall"]),
-                           ("caught_1pct", r["at_1pct_fpr"]["episodes_caught_share"])):
+                           ("caught_1pct", r["at_1pct_fpr"]["episodes_caught_share"]),
+                           ("alert_precision", (r.get("alerts") or {}).get("all", {}).get("precision")),
+                           ("alert_fa_per_hour",
+                            (r.get("alerts") or {}).get("all", {}).get("false_alarms_per_hour"))):
                 if v is not None and not (isinstance(v, float) and math.isnan(v)):
                     vals[key].append(v)
         out[name] = {k: {"mean": float(np.mean(v)), "std": float(np.std(v)), "folds": len(v)} if v else None
@@ -189,8 +246,9 @@ def render_markdown(report: dict) -> str:
               f"(minimum {report['min_train_hours']:.1f} h training, {report['embargo_s']} s embargo).", "",
               "**Summary** (mean ± std over scored folds). The 1% FPR operating point is an *oracle* "
               "threshold chosen on the test fold: it compares ranking, not an achievable live setting.", "",
-              "| Model | AP | Lift | Brier | Recall @1% FPR | Episodes caught @1% FPR | p99 ms |",
-              "|---|---|---|---|---|---|---|"]
+              "| Model | AP | Lift | Brier | Recall @1% FPR | Episodes caught @1% FPR | Alert precision | "
+              "False alarms/h | p99 ms |",
+              "|---|---|---|---|---|---|---|---|---|"]
     n_scored = report.get("n_scored_folds", 0)
 
     def ms(s: dict, key: str) -> str:
@@ -206,7 +264,8 @@ def render_markdown(report: dict) -> str:
         lat = report["latency"].get(name)
         p99 = "–" if not lat else f"{lat['p99']:.2f}{' ⚠' if lat['over_limit'] else ''}"
         lines.append(f"| {name} | {ms(s, 'ap')} | {ms(s, 'lift')} | {ms(s, 'brier')} | "
-                     f"{ms(s, 'recall_1pct')} | {ms(s, 'caught_1pct')} | {p99} |")
+                     f"{ms(s, 'recall_1pct')} | {ms(s, 'caught_1pct')} | {ms(s, 'alert_precision')} | "
+                     f"{ms(s, 'alert_fa_per_hour')} | {p99} |")
     for f in report["folds"]:
         lines += ["", f"## Fold {f['fold']}: test {f['test'][0]} → {f['test'][1]} UTC"]
         if "skipped" in f:
