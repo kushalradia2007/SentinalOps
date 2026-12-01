@@ -75,3 +75,45 @@ def test_alert_id_is_stable_and_shadow_ignored():
     m = AlertManager(policy(), "BTCUSDT")
     m.update(pred(1, 0.9, "v001"), {})
     assert m.update(pred(1, 0.95, "v000-shadow"), {}, champion=False) == []
+
+
+# ---- ledger: alert events, episodes and outcomes -------------------------------------------------------
+def _events(m, seq, start=0):
+    out = []
+    for i, p in enumerate(seq, start=start):
+        out += m.update(pred(i, p), {})
+    return out
+
+
+def test_alert_events_are_append_only_and_idempotent(tmp_path):
+    import sqlite3
+
+    from sentinalops.serving.ledger import Ledger
+
+    led = Ledger(tmp_path / "l.sqlite")
+    events = _events(AlertManager(policy(), "BTCUSDT"), [0.1, 0.9, 0.1, 0.1, 0.1])
+    assert led.add_alert_events([e.to_dict() for e in events]) == 2
+    assert led.add_alert_events([e.to_dict() for e in events]) == 0  # replayed: nothing new
+    with sqlite3.connect(tmp_path / "l.sqlite") as db:
+        with pytest.raises(sqlite3.DatabaseError, match="append-only"):
+            db.execute("DELETE FROM alert_events")
+
+
+def test_episodes_fold_events_and_grade_outcomes(tmp_path):
+    from sentinalops.schemas import OutcomeLabel
+    from sentinalops.serving.ledger import Ledger
+
+    led = Ledger(tmp_path / "l.sqlite")
+    m = AlertManager(policy(cooldown_seconds=0), "BTCUSDT")
+    seq = [0.1, 0.4, 0.8, 0.1, 0.1, 0.1] + [0.1] * 4 + [0.6, 0.1, 0.1, 0.1] + [0.1] * 3 + [0.35]
+    evs = _events(m, seq)
+    evs[0].drivers = [{"feature": "depth_change_30s", "text": "book thinning"}]
+    led.add_alert_events([e.to_dict() for e in evs])
+    # outcomes: stress after the first episode's ticks; the second matured calm; the third not yet matured
+    led.add_outcomes([OutcomeLabel(symbol="BTCUSDT", ts_ms=T0 + i * 1000, horizon_s=30, label=int(i == 2))
+                      for i in range(0, 16)])
+    eps = led.alert_episodes(T0, T0 + 60_000)
+    assert [e["tier"] for e in eps] == ["critical", "warning", "watch"]
+    assert [e["outcome"] for e in eps] == ["hit", "false_alarm", "pending"]
+    assert eps[0]["drivers"][0]["text"] == "book thinning" and eps[0]["peak_probability"] == 0.8
+    assert eps[2]["end_ms"] is None

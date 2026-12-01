@@ -59,6 +59,24 @@ CREATE TRIGGER IF NOT EXISTS outcomes_append_only BEFORE UPDATE ON outcomes
 BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS outcomes_no_delete BEFORE DELETE ON outcomes
 BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
+CREATE TABLE IF NOT EXISTS alert_events (
+    alert_id       TEXT    NOT NULL,
+    kind           TEXT    NOT NULL,
+    ts_ms          INTEGER NOT NULL,
+    symbol         TEXT    NOT NULL,
+    tier           TEXT    NOT NULL,
+    probability    REAL    NOT NULL,
+    threshold      REAL    NOT NULL,
+    model_version  TEXT    NOT NULL,
+    drivers        TEXT,
+    explain_method TEXT,
+    PRIMARY KEY (alert_id, kind, ts_ms)
+);
+CREATE INDEX IF NOT EXISTS alert_events_ts ON alert_events (ts_ms);
+CREATE TRIGGER IF NOT EXISTS alert_events_append_only BEFORE UPDATE ON alert_events
+BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS alert_events_no_delete BEFORE DELETE ON alert_events
+BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
 """
 
 _JOINED = """
@@ -171,6 +189,60 @@ class Ledger:
                  for o in outcomes],
             )
             return added_p, db.total_changes - before - added_p
+
+    def add_alert_events(self, events: list[dict]) -> int:
+        """Store alert episode events (``live/alerts.AlertEvent.to_dict()``). Replays are ignored."""
+        with closing(self._connect()) as db, db:
+            before = db.total_changes
+            db.executemany(
+                "INSERT OR IGNORE INTO alert_events VALUES (?,?,?,?,?,?,?,?,?,?)",
+                [(e["alert_id"], e["kind"], e["ts_ms"], e["symbol"], e["tier"], e["probability"],
+                  e["threshold"], e["model_version"], json.dumps(e.get("drivers") or []),
+                  e.get("explain_method")) for e in events],
+            )
+            return db.total_changes - before
+
+    def alert_episodes(self, since_ms: int = 0, until_ms: int | None = None) -> list[dict]:
+        """Alert episodes that started in ``[since_ms, until_ms)``, with their outcome.
+
+        ``hit``: a verified stress onset label 1 lies in the episode's ticks. ``false_alarm``: the
+        episode has closed, its ticks have all matured, and none was positive. Otherwise ``pending``.
+        """
+        until_ms = until_ms if until_ms is not None else 2**62
+        with closing(self._connect()) as db:
+            rows = db.execute("SELECT * FROM alert_events WHERE ts_ms >= ? ORDER BY ts_ms, rowid",
+                              (since_ms,)).fetchall()
+            matured_until = db.execute("SELECT MAX(ts_ms) FROM outcomes").fetchone()[0] or -1
+            episodes: dict[str, dict] = {}
+            for r in rows:
+                ep = episodes.get(r["alert_id"])
+                if ep is None:
+                    if r["kind"] != "open" or r["ts_ms"] >= until_ms:
+                        continue
+                    ep = episodes[r["alert_id"]] = {
+                        "alert_id": r["alert_id"], "symbol": r["symbol"], "model_version": r["model_version"],
+                        "start_ms": r["ts_ms"], "end_ms": None, "tier": r["tier"], "tiers": [r["tier"]],
+                        "peak_probability": r["probability"], "drivers": [], "explain_method": None}
+                if r["kind"] == "escalate":
+                    ep["tier"] = r["tier"]
+                    ep["tiers"].append(r["tier"])
+                if r["kind"] == "close":
+                    ep["end_ms"] = r["ts_ms"]
+                ep["peak_probability"] = max(ep["peak_probability"], r["probability"])
+                drivers = json.loads(r["drivers"] or "[]")
+                if drivers:
+                    ep["drivers"], ep["explain_method"] = drivers, r["explain_method"]
+            for ep in episodes.values():
+                end = ep["end_ms"] if ep["end_ms"] is not None else 2**62
+                hit = db.execute("SELECT 1 FROM outcomes WHERE ts_ms BETWEEN ? AND ? AND label = 1 LIMIT 1",
+                                 (ep["start_ms"], end)).fetchone()
+                if hit:
+                    ep["outcome"] = "hit"
+                elif ep["end_ms"] is not None and matured_until >= ep["end_ms"]:
+                    ep["outcome"] = "false_alarm"
+                else:
+                    ep["outcome"] = "pending"
+        return list(episodes.values())
 
     def add_outcome(self, outcome: OutcomeLabel) -> bool:
         """Store a verified outcome. The first outcome for a tick wins; replays are ignored."""
