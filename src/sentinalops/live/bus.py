@@ -22,7 +22,7 @@ from sentinalops.logging import get_logger
 
 log = get_logger("sentinalops.live.bus")
 
-TOPICS = ("raw_trades", "raw_depth", "features", "predictions", "outcomes")
+TOPICS = ("raw_trades", "raw_depth", "features", "predictions", "outcomes", "alerts")
 TOPIC_OF_KIND = {AGG_TRADE: "raw_trades", DEPTH5: "raw_depth"}
 KIND_OF_TOPIC = {v: k for k, v in TOPIC_OF_KIND.items()}
 

@@ -137,3 +137,37 @@ def test_report_renders_unsupervised_detectors():
                         "base_rate": {"episodes": 1}, "verdict": [], "results": {"iforest_v1": result}}]
     md = E.render_markdown(report)
     assert "| iforest_v1 |" in md and "unsupervised" in md
+
+
+def test_replay_alerts_grades_episodes_per_tier():
+    import numpy as np
+
+    from sentinalops.config import AlertPolicyConfig
+
+    pol = AlertPolicyConfig(close_after_ticks=3, cooldown_seconds=0)
+    train_scores = np.linspace(0, 1, 10_000)  # watch >= 0.99, warning >= 0.998, critical >= 0.9995
+    t0 = 1_763_200_800_000
+    n = 7200
+    ts = t0 + np.arange(n) * 1000
+    p = np.full(n, 0.1)
+    y = np.zeros(n)
+    tto = np.full(n, np.nan)
+    p[100:103] = 0.9995  # critical episode, stress follows -> hit
+    y[100:103], tto[100:103] = 1, [20, 19, 18]
+    p[5000:5002] = 0.991  # watch episode, nothing follows -> false alarm
+    r = E.replay_alerts(p, ts, y, tto, train_scores, pol)
+    assert r["all"]["episodes"] == 2 and r["all"]["hits"] == 1 and r["all"]["precision"] == 0.5
+    assert r["critical"]["hits"] == 1 and r["watch"]["false_alarms"] == 1
+    assert r["all"]["false_alarms_per_hour"] == pytest.approx(0.5, rel=0.01)  # 1 false alarm in 2 h
+    assert r["critical"]["median_lead_s"] == 20
+
+
+def test_evaluate_reports_alert_quality(ten_hours):
+    table, ref, gaps = ten_hours
+    report = E.evaluate(table, ref, gaps, CFG, ["logit_v2"], n_folds=2, min_train_s=2 * 3600,
+                        measure_latency=False)
+    scored = [f for f in report["folds"] if "results" in f]
+    alerts = scored[0]["results"]["logit_v2"]["alerts"]
+    assert {"watch", "warning", "critical", "all"} <= set(alerts)
+    assert "alert_precision" in report["summary"]["logit_v2"]
+    assert "Alert precision" in E.render_markdown(report)

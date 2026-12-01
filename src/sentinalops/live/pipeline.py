@@ -39,6 +39,7 @@ class PipelineStats:
     last_probability: float | None = None
     last_model_version: str | None = None
     drift: object | None = None  # a DriftMonitor (live/drift.py), fed every processed tick
+    alert_manager: object | None = None  # an AlertManager (live/alerts.py), for the health line
 
     def count(self, topic: str) -> None:
         self.published[topic] = self.published.get(topic, 0) + 1
@@ -52,6 +53,7 @@ async def publish_processor_outputs(bus: Bus, outputs: list, stats: PipelineStat
         except Exception as e:  # noqa: BLE001 - monitoring must never stop scoring
             log.warning("drift monitor failed", extra={"error": repr(e)[:200]})
     features: dict[int, dict[str, float]] = {}
+    scored: set[int] = set()  # the processor emits the champion's prediction first, then the shadow's
     for topic, msg in outputs:
         if topic == FEATURES_TOPIC:
             assert isinstance(msg, FeatureTick)
@@ -61,7 +63,9 @@ async def publish_processor_outputs(bus: Bus, outputs: list, stats: PipelineStat
             assert topic == PREDICTIONS_TOPIC and isinstance(msg, StressPrediction)
             msg = msg.model_copy(update={
                 "prediction_id": stable_prediction_id(msg.symbol, msg.ts_ms, msg.model_version)})
-            value = {**msg.model_dump(mode="json"), "features": features.get(msg.ts_ms)}
+            role = "shadow" if msg.ts_ms in scored else "champion"
+            scored.add(msg.ts_ms)
+            value = {**msg.model_dump(mode="json"), "features": features.get(msg.ts_ms), "role": role}
             stats.last_probability, stats.last_model_version = msg.probability, msg.model_version
         await bus.publish(topic, msg.symbol, value)
         stats.count(topic)
@@ -101,6 +105,7 @@ def _write_batch(ledger: Ledger, batch: list[tuple[str, dict]]) -> tuple[int, in
         if topic == PREDICTIONS_TOPIC:
             value = dict(value)
             features = value.pop("features", None)
+            value.pop("role", None)
             preds.append((StressPrediction(**value), features))
         else:
             outs.append(OutcomeLabel(**value))
@@ -145,6 +150,43 @@ async def ledger_writer(sub, ledger: Ledger, stats: PipelineStats, max_batch: in
     await pump_task
 
 
+async def alerts_worker(bus: Bus, sub, manager, ledger: Ledger | None, champion,
+                        stats: PipelineStats) -> None:
+    """Champion predictions -> alert episodes; ``open``/``escalate`` events are explained (SHAP)."""
+    from collections import deque
+
+    from sentinalops.explain import explain
+
+    background: deque[dict] = deque(maxlen=manager.policy.explain_background)
+    seen = 0
+    async for _topic, value in sub:
+        if value.get("role", "champion") != "champion":
+            continue
+        feats = value.get("features") or {}
+        seen += 1
+        if feats and seen % 10 == 1:  # a thin sample of recent ticks: the permutation background
+            background.append(feats)
+        pred = StressPrediction(**{k: v for k, v in value.items() if k not in ("features", "role")})
+        for event in manager.update(pred, feats):
+            if event.kind in ("open", "escalate") and feats and champion is not None:
+                try:
+                    model, _ = champion.current()
+                    exp = await asyncio.to_thread(explain, model, feats, list(background),
+                                                  manager.policy.explain_top_k)
+                    event.drivers, event.explain_method = exp.drivers, exp.method
+                except Exception as e:  # noqa: BLE001 - alerts flow even if an explanation fails
+                    log.warning("alert explanation failed", extra={"error": repr(e)[:200]})
+            payload = event.to_dict()
+            await bus.publish("alerts", event.symbol, payload)
+            stats.count("alerts")
+            if ledger is not None:
+                try:
+                    await asyncio.to_thread(ledger.add_alert_events, [payload])
+                except Exception as e:  # noqa: BLE001
+                    stats.ledger_errors += 1
+                    log.error("alert write failed", extra={"error": repr(e)[:200]})
+
+
 async def clock_step(bus: Bus, processor: StreamProcessor | None, verifier: OutcomeVerifier | None,
                      now_ms: int, stats: PipelineStats) -> None:
     """Move the watermarks to ``now_ms`` and publish whatever ticks became due (None = not here)."""
@@ -167,6 +209,8 @@ async def start_pipeline(
     verifier: OutcomeVerifier | None,
     ledger: Ledger | None,
     stats: PipelineStats | None = None,
+    alerts=None,
+    champion=None,
 ) -> tuple[list[asyncio.Task], PipelineStats]:
     """Subscribe every worker first (so nothing published afterwards is missed), then start them.
 
@@ -181,6 +225,9 @@ async def start_pipeline(
         plan.append((outcomes_worker, ["raw_depth"], "outcomes", (bus,), (verifier, stats)))
     if ledger is not None:
         plan.append((ledger_writer, [PREDICTIONS_TOPIC, OUTCOMES_TOPIC], "ledger", (), (ledger, stats)))
+    if alerts is not None:
+        stats.alert_manager = alerts
+        plan.append((alerts_worker, [PREDICTIONS_TOPIC], "alerts", (bus,), (alerts, ledger, champion, stats)))
     subs = [await bus.subscribe(topics, group=group) for _, topics, group, _, _ in plan]
     tasks = [asyncio.create_task(fn(*pre, sub, *post), name=group)
              for (fn, _, group, pre, post), sub in zip(plan, subs, strict=True)]
