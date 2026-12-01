@@ -70,6 +70,41 @@ class ModelConfig(_Strict):
         return self
 
 
+class TierConfig(_Strict):
+    name: str
+    budget: float = Field(gt=0, lt=1)  # share of ticks this tier may fire on
+    warmup_probability: float = Field(gt=0, lt=1)  # used until enough recent scores exist
+
+
+class AlertPolicyConfig(_Strict):
+    """Alert episodes and severity tiers (chunk 35, ``live/alerts.py``)."""
+
+    tiers: list[TierConfig] = Field(default_factory=lambda: [
+        TierConfig(name="watch", budget=0.01, warmup_probability=0.30),
+        TierConfig(name="warning", budget=0.002, warmup_probability=0.50),
+        TierConfig(name="critical", budget=0.0005, warmup_probability=0.70),
+    ], min_length=1)
+    window_minutes: int = Field(360, ge=1)  # rolling window of the champion's scores
+    min_scores: int = Field(1800, ge=1)  # before this many, the warm-up probabilities apply
+    refresh_ticks: int = Field(60, ge=1)
+    close_after_ticks: int = Field(30, ge=1)  # calm ticks before an episode closes
+    cooldown_seconds: int = Field(120, ge=0)
+    explain_top_k: int = Field(3, ge=1, le=20)
+    explain_background: int = Field(200, ge=10)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> AlertPolicyConfig:
+        budgets = [t.budget for t in self.tiers]
+        probs = [t.warmup_probability for t in self.tiers]
+        if any(b <= c for b, c in zip(budgets, budgets[1:], strict=False)):
+            raise ValueError("tier budgets must decrease from the first tier to the last")
+        if any(p >= q for p, q in zip(probs, probs[1:], strict=False)):
+            raise ValueError("tier warm-up probabilities must increase from the first tier to the last")
+        if len({t.name for t in self.tiers}) != len(self.tiers):
+            raise ValueError("tier names must be unique")
+        return self
+
+
 class HealConfig(_Strict):
     """The self-healing loop: when to retrain, how, and what a challenger must prove."""
 
@@ -106,6 +141,7 @@ class DomainConfig(_Strict):
     promotion_metric: Literal["avg_precision", "brier", "roc_auc"] = "avg_precision"
     alert_threshold: float = Field(0.5, ge=0, le=1)
     model: ModelConfig = Field(default_factory=ModelConfig)
+    alert_policy: AlertPolicyConfig = Field(default_factory=AlertPolicyConfig)
 
     symbol: str = Field("BTCUSDT", pattern=r"^[A-Z0-9]{5,20}$")
     prediction_cadence_seconds: int = Field(1, ge=1, le=60)

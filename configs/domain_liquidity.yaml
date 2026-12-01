@@ -15,6 +15,18 @@ drift_threshold: 0.3        # Evidently drift share; drift alone never triggers 
 retrain_window_hours: 6
 promotion_metric: avg_precision
 alert_threshold: 0.5        # alert when the stress probability is at least this
+alert_policy:               # alert episodes and severity tiers (docs/alerts.md)
+  tiers:                    # budget = share of ticks the tier may fire on (threshold = that quantile of recent scores)
+    - {name: watch, budget: 0.01, warmup_probability: 0.30}
+    - {name: warning, budget: 0.002, warmup_probability: 0.50}
+    - {name: critical, budget: 0.0005, warmup_probability: 0.70}
+  window_minutes: 360       # recent scores the quantiles come from (reset when the champion changes)
+  min_scores: 1800          # until then the warm-up probabilities apply
+  refresh_ticks: 60
+  close_after_ticks: 30     # an episode closes after this many calm ticks
+  cooldown_seconds: 120     # no new episode this soon after one closes
+  explain_top_k: 3
+  explain_background: 200
 model:                      # a package in src/sentinalops/models (see docs/models.md)
   name: gbm_v1              # used for manual training; the heal loop follows the champion's own recipe
   params: {}
