@@ -46,7 +46,7 @@ fi
 echo "== 3/7 python environment"
 [ -x "$VENV/bin/python" ] || python3 -m venv "$VENV"
 "$VENV/bin/pip" install -q --upgrade pip
-"$VENV/bin/pip" install -q -e "$REPO[anomaly,explain]" aiokafka   --extra-index-url https://download.pytorch.org/whl/cpu   # aiokafka: --bus kafka; CPU-only torch
+"$VENV/bin/pip" install -q -e "$REPO[anomaly,explain,drift]" aiokafka   --extra-index-url https://download.pytorch.org/whl/cpu   # aiokafka: --bus kafka; CPU-only torch
 [ "$MLFLOW" = 1 ] && "$VENV/bin/pip" install -q "mlflow>=3.10,<4"
 
 echo "== 4/7 pre-flight: can this VM receive Binance data?"
@@ -96,6 +96,8 @@ LOG_LEVEL=INFO
 KAFKA_BROKER=127.0.0.1:9092
 MLFLOW_TRACKING_URI=$MLFLOW_URI
 MLFLOW_DISABLE_AGENT_HINT=1
+ITERATIVE_DO_NOT_TRACK=1
+DO_NOT_TRACK=1
 SENTINALOPS_BUS=$BUS
 SENTINALOPS_LIVE_FLAGS=$FLAGS
 EOF
