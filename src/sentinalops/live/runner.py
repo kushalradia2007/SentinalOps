@@ -83,7 +83,12 @@ async def run_live(role: str, bus_kind: str, cfg: DomainConfig, settings: Settin
 
     drift = DriftMonitor(cfg) if proc is not None else None
     drift_file = Path(settings.data_dir) / "drift.json"
-    tasks, stats = await start_pipeline(bus, proc, verifier, ledger, PipelineStats(drift=drift))
+    from sentinalops.live.alerts import AlertManager
+
+    alerts = (AlertManager(cfg.alert_policy, cfg.symbol, cfg.prediction_cadence_seconds)
+              if proc is not None else None)
+    tasks, stats = await start_pipeline(bus, proc, verifier, ledger, PipelineStats(drift=drift),
+                                        alerts=alerts, champion=proc.model if proc is not None else None)
     if "feed" in roles:
         feed = BinanceFeed(bus, RecorderConfig(symbols=(cfg.symbol,), data_dir=data_dir), record=record)
 

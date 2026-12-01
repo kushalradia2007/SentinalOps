@@ -117,3 +117,75 @@ def test_episodes_fold_events_and_grade_outcomes(tmp_path):
     assert [e["outcome"] for e in eps] == ["hit", "false_alarm", "pending"]
     assert eps[0]["drivers"][0]["text"] == "book thinning" and eps[0]["peak_probability"] == 0.8
     assert eps[2]["end_ms"] is None
+
+
+# ---- live pipeline and API ------------------------------------------------------------------------------
+def test_live_replay_opens_explained_episodes(tmp_path):
+    import asyncio
+
+    import joblib
+
+    from pipeline_helpers import H0, make_events
+    from sentinalops.data.pipeline import merge_events
+    from sentinalops.data.recorder.messages import AGG_TRADE, DEPTH5
+    from sentinalops.live.bus import TOPIC_OF_KIND, InMemoryBus
+    from sentinalops.live.pipeline import start_pipeline
+    from sentinalops.serving.ledger import Ledger
+    from sentinalops.serving.model import ChampionModel
+    from sentinalops.simulator.regimes import make_ticks
+    from sentinalops.stream.processor import StreamProcessor
+    from sentinalops.stream.verifier import OutcomeVerifier
+    from sentinalops.training.train_baseline import fit
+
+    pytest.importorskip("shap")
+    joblib.dump(fit(make_ticks("calm", 4000, seed=1)), tmp_path / "m.joblib")
+    depth, trades = make_events(H0, 900, stress=((300, 40), (650, 40)), seed=4)
+    order = merge_events(trades, depth)
+    rows = {DEPTH5: depth.to_dict("records"), AGG_TRADE: trades.to_dict("records")}
+    # budget tiers warm up after 50 ticks: they work even though this model's probabilities are tiny
+    low = policy(min_scores=50)
+    champ = ChampionModel(tmp_path / "m.joblib", CFG.feature_names)
+    led = Ledger(tmp_path / "l.sqlite")
+
+    async def main():
+        bus = InMemoryBus()
+        sub = await bus.subscribe(["alerts"], group="test")
+        manager = AlertManager(low, "BTCUSDT")
+        tasks, _ = await start_pipeline(bus, StreamProcessor(CFG, model=champ), OutcomeVerifier(CFG), led,
+                                        alerts=manager, champion=champ)
+        for k, i in zip(order["kind"], order["row"], strict=True):
+            await bus.publish(TOPIC_OF_KIND[k], "BTCUSDT", rows[k][i])
+        await bus.drain()
+        await bus.close()
+        await asyncio.gather(*tasks)
+        return [m async for m in sub]
+
+    published = asyncio.run(main())
+    episodes = led.alert_episodes(0)
+    assert episodes and published and {t for t, _ in published} == {"alerts"}
+    explained = [e for e in episodes if e["drivers"]]
+    assert explained and explained[0]["explain_method"] == "tree"
+    assert all(d["text"] for d in explained[0]["drivers"])
+
+
+def test_api_alerts_and_explain(tmp_path):
+    import joblib
+    from fastapi.testclient import TestClient
+
+    from sentinalops.config import Settings
+    from sentinalops.serving.app import create_app
+    from sentinalops.serving.ledger import Ledger
+    from sentinalops.simulator.regimes import example_ticks, make_ticks
+    from sentinalops.training.train_baseline import fit
+
+    pytest.importorskip("shap")
+    joblib.dump(fit(make_ticks("calm", 4000, seed=3)), tmp_path / "m.joblib")
+    settings = Settings(model_path=tmp_path / "m.joblib", data_dir=tmp_path / "data")
+    client = TestClient(create_app(settings))
+    events = _events(AlertManager(policy(), "BTCUSDT"), [0.1, 0.9, 0.1, 0.1, 0.1])
+    Ledger(tmp_path / "data" / "ledger.sqlite").add_alert_events([e.to_dict() for e in events])
+    r = client.get("/alerts", params={"since_ms": T0}).json()
+    assert len(r["episodes"]) == 1 and r["episodes"][0]["tier"] == "critical"
+    calm, stressed = example_ticks()
+    out = client.post("/explain", json={"symbol": "BTCUSDT", "ts_ms": T0, "features": stressed}).json()
+    assert out["method"] == "tree" and len(out["drivers"]) == 3 and 0 <= out["probability"] <= 1

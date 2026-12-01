@@ -73,6 +73,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         log.info("outcome recorded", extra={"ts_ms": outcome.ts_ms, "label": label})
         return {"status": "recorded", "ts_ms": outcome.ts_ms, "label": outcome.label}
 
+    @app.get("/alerts")
+    def alerts(since_ms: int = 0, until_ms: int | None = None) -> dict:
+        """Alert episodes (open, escalate, close folded together) with their verified outcome."""
+        return {"episodes": ledger.alert_episodes(since_ms, until_ms)}
+
+    @app.post("/explain")
+    def explain_tick(req: ScoreRequest) -> dict:
+        """The champion's stress probability for one tick, and its top drivers (SHAP)."""
+        from sentinalops.explain import explain
+
+        if req.symbol != cfg.symbol:
+            raise HTTPException(status_code=422, detail=f"this service scores {cfg.symbol} only")
+        missing = sorted(expected - req.features.keys())
+        if missing:
+            raise HTTPException(status_code=422, detail={"missing": missing})
+        try:
+            model, version = champion.current()
+            p, _ = champion.predict(req.features)
+        except ModelUnavailable as e:
+            raise HTTPException(status_code=503, detail=str(e)) from e
+        recent = [r["features"] for r in ledger.predictions(max(0, req.ts_ms - 3_600_000), req.ts_ms + 1)
+                  if r["features"]][-cfg.alert_policy.explain_background:]
+        e = explain(model, req.features, recent, cfg.alert_policy.explain_top_k)
+        return {"probability": p, "model_version": version, **e.to_dict()}
+
     @app.get("/health")
     def health() -> dict:
         return {"status": "ok", "model_loaded": settings.model_path.exists(), "domain": cfg.domain,
