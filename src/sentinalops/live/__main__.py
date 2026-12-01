@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 
 THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
-SPLIT_ROLES = ("feed", "features", "outcomes", "ledger")
+SPLIT_ROLES = ("feed", "features", "outcomes", "ledger", "featurestore")
 
 
 def parse(argv: list[str] | None) -> argparse.Namespace:

@@ -1,8 +1,9 @@
 """Run the live pipeline (or one of its roles) until SIGINT/SIGTERM.
 
 Roles: ``pipeline`` = feed + features + outcomes + ledger in one process. With the Kafka bus each
-can also run alone (``feed``, ``features``, ``outcomes``, ``ledger``). The heal loop is always a
-separate process (``live/heal_service.py``).
+can also run alone (``feed``, ``features``, ``outcomes``, ``ledger``, ``featurestore``). With
+``FEAST_ONLINE`` set, ``pipeline`` also writes feature ticks to the online feature store. The
+heal loop is always a separate process (``live/heal_service.py``).
 """
 
 from __future__ import annotations
@@ -26,6 +27,27 @@ from sentinalops.stream.verifier import OutcomeVerifier
 
 log = get_logger("sentinalops.live")
 ROLES = {"pipeline": {"feed", "features", "outcomes", "ledger"}}
+
+
+def roles_for(role: str, settings: Settings) -> set[str]:
+    """The components this process runs. The feature-store writer joins ``pipeline`` when Feast is on."""
+    roles = set(ROLES.get(role, {role}))
+    if role == "pipeline" and settings.feast_online:
+        roles.add("featurestore")
+    return roles
+
+
+def open_online(cfg: DomainConfig, settings: Settings, required: bool):
+    """The online feature store, or None. Alone (``--role featurestore``) a failure is fatal."""
+    from sentinalops.featurestore.store import FeatureStoreUnavailable, OnlineFeatures, open_store
+
+    try:
+        return OnlineFeatures(open_store(settings, cfg), cfg)
+    except FeatureStoreUnavailable as e:
+        if required:
+            raise
+        log.warning("feature store off for this run", extra={"reason": str(e)})
+        return None
 
 
 def make_bus(kind: str, settings: Settings):
@@ -73,7 +95,7 @@ def build_components(roles: set[str], cfg: DomainConfig, settings: Settings):
 async def run_live(role: str, bus_kind: str, cfg: DomainConfig, settings: Settings, data_dir: Path,
                    record: bool, health_interval_s: float) -> None:
     """Run until SIGINT/SIGTERM. If any component stops on its own, shut down and raise."""
-    roles = ROLES.get(role, {role})
+    roles = roles_for(role, settings)
     registry_root = Path(settings.model_path).parent
     bus = make_bus(bus_kind, settings)
     feed = None
@@ -87,8 +109,10 @@ async def run_live(role: str, bus_kind: str, cfg: DomainConfig, settings: Settin
 
     alerts = (AlertManager(cfg.alert_policy, cfg.symbol, cfg.prediction_cadence_seconds)
               if proc is not None else None)
+    online = open_online(cfg, settings, required=role == "featurestore") if "featurestore" in roles else None
     tasks, stats = await start_pipeline(bus, proc, verifier, ledger, PipelineStats(drift=drift),
-                                        alerts=alerts, champion=proc.model if proc is not None else None)
+                                        alerts=alerts, champion=proc.model if proc is not None else None,
+                                        online=online)
     if "feed" in roles:
         feed = BinanceFeed(bus, RecorderConfig(symbols=(cfg.symbol,), data_dir=data_dir), record=record)
 

@@ -2,6 +2,7 @@
 
 ```
 raw_trades, raw_depth ──► features_worker (StreamProcessor) ──► features, predictions
+features              ──► online_store_writer (Feast/Redis, optional)
 raw_depth            ──► outcomes_worker (OutcomeVerifier)  ──► outcomes
 predictions, outcomes ──► ledger_writer (Ledger, SQLite)
 clock: advance(now) on processor and verifier, so ticks keep coming while the feed is silent
@@ -40,6 +41,9 @@ class PipelineStats:
     last_model_version: str | None = None
     drift: object | None = None  # a DriftMonitor (live/drift.py), fed every processed tick
     alert_manager: object | None = None  # an AlertManager (live/alerts.py), for the health line
+    feast_writes: int = 0  # online feature-store rows written (newest tick per symbol per batch)
+    feast_errors: int = 0
+    feast_last_tick_ms: int | None = None
 
     def count(self, topic: str) -> None:
         self.published[topic] = self.published.get(topic, 0) + 1
@@ -203,6 +207,51 @@ async def clock_loop(bus: Bus, processor: StreamProcessor | None, verifier: Outc
         await clock_step(bus, processor, verifier, now_ms(), stats)
 
 
+async def online_store_writer(sub, online, stats: PipelineStats, max_batch: int = 1000) -> None:
+    """Feature ticks -> the online feature store (Feast/Redis), off the scoring path.
+
+    Takes everything waiting (up to ``max_batch``) per write; ``online.write`` keeps only the newest
+    tick per symbol, since the store holds one vector per symbol. A failed write is counted and
+    logged, never raised: the next tick, a second later, overwrites it anyway.
+    """
+    pending: asyncio.Queue = asyncio.Queue(maxsize=10_000)
+    end = object()
+
+    async def pump() -> None:
+        try:
+            async for msg in sub:
+                if pending.full():
+                    pending.get_nowait()  # a slow store must never back up the bus: newest wins
+                await pending.put(msg)
+        finally:
+            await pending.put(end)
+
+    pump_task = asyncio.create_task(pump())
+    done = False
+    while not done:
+        batch = [await pending.get()]
+        while not pending.empty() and len(batch) < max_batch:
+            batch.append(pending.get_nowait())
+        if batch[-1] is end:
+            batch.pop()
+            done = True
+        ticks = [{"symbol": v["symbol"], "ts_ms": int(v["ts_ms"]), "features": v["features"]}
+                 for _, v in batch if v.get("features")]
+        if not ticks:
+            continue
+        try:
+            written = await asyncio.to_thread(online.write, ticks)
+        except Exception as e:  # noqa: BLE001 - the feature store must never stop the pipeline
+            stats.feast_errors += 1
+            if stats.feast_errors in (1, 10, 100) or stats.feast_errors % 1000 == 0:
+                log.warning("online feature store write failed",
+                            extra={"errors": stats.feast_errors, "error": repr(e)[:200]})
+            continue
+        stats.feast_writes += written
+        stats.feast_last_tick_ms = max(stats.feast_last_tick_ms or 0, max(t["ts_ms"] for t in ticks))
+    await pump_task
+
+
 async def start_pipeline(
     bus: Bus,
     processor: StreamProcessor | None,
@@ -211,6 +260,7 @@ async def start_pipeline(
     stats: PipelineStats | None = None,
     alerts=None,
     champion=None,
+    online=None,
 ) -> tuple[list[asyncio.Task], PipelineStats]:
     """Subscribe every worker first (so nothing published afterwards is missed), then start them.
 
@@ -228,6 +278,8 @@ async def start_pipeline(
     if alerts is not None:
         stats.alert_manager = alerts
         plan.append((alerts_worker, [PREDICTIONS_TOPIC], "alerts", (bus,), (alerts, ledger, champion, stats)))
+    if online is not None:
+        plan.append((online_store_writer, [FEATURES_TOPIC], "featurestore", (), (online, stats)))
     subs = [await bus.subscribe(topics, group=group) for _, topics, group, _, _ in plan]
     tasks = [asyncio.create_task(fn(*pre, sub, *post), name=group)
              for (fn, _, group, pre, post), sub in zip(plan, subs, strict=True)]

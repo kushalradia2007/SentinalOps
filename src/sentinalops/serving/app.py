@@ -1,4 +1,5 @@
-"""FastAPI inference service: /score, /outcomes, /alerts, /explain, /drift, /metrics, /health.
+"""FastAPI inference service: /score, /score/online, /features, /outcomes, /alerts, /explain, /drift,
+/metrics, /health.
 
 ``POST /score`` takes one feature tick and returns the probability that liquidity stress
 starts within the horizon. Each prediction is stored in the prediction ledger
@@ -8,10 +9,13 @@ earlier tick there too.
 
 from __future__ import annotations
 
+import threading
 import time
+from collections.abc import Callable
 
 from fastapi import FastAPI, HTTPException
 from prometheus_client import CollectorRegistry, Counter, Histogram, make_asgi_app
+from pydantic import BaseModel
 
 from sentinalops.config import Settings, get_domain_config
 from sentinalops.logging import configure_logging, get_logger
@@ -20,8 +24,13 @@ from sentinalops.serving.ledger import Ledger
 from sentinalops.serving.model import ChampionModel, ModelUnavailable
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+class OnlineScoreRequest(BaseModel):
+    symbol: str
+
+
+def create_app(settings: Settings | None = None, now_ms: Callable[[], int] | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
+    now_ms = now_ms or (lambda: int(time.time() * 1000))
     configure_logging(settings.log_level)
     log = get_logger("sentinalops.api")
     cfg = get_domain_config(settings.domain_config)
@@ -64,6 +73,71 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ledger.add_prediction(pred, req.features)
         log.info("scored", extra={"ts_ms": req.ts_ms, "probability": round(p, 4), "alert": pred.alert})
         return pred
+
+    online_state: dict = {"store": None}
+    online_lock = threading.Lock()
+
+    def online_features():
+        """The online feature store, opened on first use (startup and /score never touch Feast)."""
+        from sentinalops.featurestore.store import FeatureStoreUnavailable, OnlineFeatures, open_store
+
+        with online_lock:
+            if online_state["store"] is None:
+                try:
+                    online_state["store"] = OnlineFeatures(open_store(settings, cfg), cfg)
+                except FeatureStoreUnavailable as e:
+                    raise HTTPException(status_code=503, detail=str(e)) from e
+            return online_state["store"]
+
+    def latest_vector(symbol: str) -> tuple[dict, int]:
+        online = online_features()
+        try:
+            got = online.read(symbol)
+        except Exception as e:  # noqa: BLE001 - Redis down or similar: a clean 503, never a crash
+            log.warning("online feature store read failed", extra={"error": repr(e)[:200]})
+            detail = f"online feature store unreachable: {e!r}"[:300]
+            raise HTTPException(status_code=503, detail=detail) from e
+        if got is None:
+            raise HTTPException(status_code=404, detail=f"no online features for {symbol}")
+        return got
+
+    @app.get("/features/{symbol}")
+    def online_vector(symbol: str) -> dict:
+        """The latest feature vector the live stream wrote for ``symbol``, and its age."""
+        features, ts = latest_vector(symbol)
+        return {"symbol": symbol, "ts_ms": ts, "feature_age_ms": now_ms() - ts, "features": features}
+
+    @app.post("/score/online")
+    def score_online(req: OnlineScoreRequest) -> dict:
+        """Score the latest online vector (POST: it writes the ledger and the counters).
+
+        The prediction is stamped with the tick's own ``ts_ms`` and a stable id, so it joins the
+        verified outcome and repeat calls within one tick are one ledger row.
+        """
+        from sentinalops.featurestore.store import max_age_ms
+        from sentinalops.live.bus import stable_prediction_id
+
+        if req.symbol != cfg.symbol:
+            raise HTTPException(status_code=422, detail=f"this service scores {cfg.symbol} only")
+        features, ts = latest_vector(req.symbol)
+        age = now_ms() - ts
+        if age > max_age_ms(cfg):
+            limit = max_age_ms(cfg)
+            detail = f"online features are stale ({age} ms old, limit {limit} ms): is the pipeline up?"
+            raise HTTPException(status_code=503, detail=detail)
+        try:
+            p, version = champion.predict(features)
+        except ModelUnavailable as e:
+            raise HTTPException(status_code=503, detail=str(e)) from e
+        pred = StressPrediction(prediction_id=stable_prediction_id(req.symbol, ts, version),
+                                symbol=req.symbol, ts_ms=ts, horizon_s=cfg.label_horizon_seconds,
+                                probability=p, alert=p >= threshold, threshold=threshold,
+                                model_version=version)
+        if ledger.add_prediction(pred, features):
+            prob_h.observe(p)
+            if pred.alert:
+                alerts_c.inc()
+        return {**pred.model_dump(mode="json"), "feature_age_ms": age}
 
     @app.post("/outcomes")
     def outcomes(outcome: OutcomeLabel) -> dict:
