@@ -46,7 +46,7 @@ fi
 echo "== 3/7 python environment"
 [ -x "$VENV/bin/python" ] || python3 -m venv "$VENV"
 "$VENV/bin/pip" install -q --upgrade pip
-"$VENV/bin/pip" install -q -e "$REPO[anomaly]" aiokafka   --extra-index-url https://download.pytorch.org/whl/cpu   # aiokafka: --bus kafka; CPU-only torch
+"$VENV/bin/pip" install -q -e "$REPO[anomaly,explain]" aiokafka   --extra-index-url https://download.pytorch.org/whl/cpu   # aiokafka: --bus kafka; CPU-only torch
 [ "$MLFLOW" = 1 ] && "$VENV/bin/pip" install -q "mlflow>=3.10,<4"
 
 echo "== 4/7 pre-flight: can this VM receive Binance data?"
