@@ -73,5 +73,5 @@ A second test force-promotes a bad model and checks it is rolled back after the 
 
 ## Not done yet
 
-- Prefect flow and schedule around `tick()` (42.1, 42.6), MLflow logging and registry (43.5, 32), Prometheus counters (45.4), drift scores as a warning input (42.2 with chunk 38).
-- MLflow logging of gate reports.
+- Prefect flow and schedule around `tick()` (42.1, 42.6), Prometheus counters (45.4).
+- Drift (chunk 38) is reported, not acted on: an hourly Evidently report sits in the heal health line and MLflow (`docs/drift.md`). Using it as a warning input to the gates (42.2) is still open.

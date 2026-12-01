@@ -11,6 +11,10 @@ on it as the reference for degradation. Without that stamp the reference is NaN 
 will never call the model degraded, so a warning is logged.
 
 Retraining runs single-threaded (the CLI caps OpenMP/BLAS threads) so the live pipeline keeps a CPU.
+
+**Drift reports.** At most once every ``drift_report_every_min`` the service also writes an
+Evidently drift report (``monitoring/drift_report.py``) of the last hour against the champion's
+training window. It is evidence in the health line and in MLflow, never a reason to retrain.
 """
 
 from __future__ import annotations
@@ -36,7 +40,8 @@ DAY_MS = 86_400_000
 
 class HealService:
     def __init__(self, cfg: DomainConfig, ledger: Ledger, registry: ModelRegistry, replay_days: float = 7,
-                 seed: int = 0, tracker=None, drift_file: str | Path | None = None) -> None:
+                 seed: int = 0, tracker=None, drift_file: str | Path | None = None,
+                 drift_report_dir: str | Path | None = None, drift_report_every_min: float = 60) -> None:
         self.cfg, self.ledger, self.registry = cfg, ledger, registry
         lookback = int(cfg.retrain_window_hours * 3_600_000 + replay_days * DAY_MS)
         names = cfg.feature_names
@@ -46,6 +51,10 @@ class HealService:
         self.last: TickResult | None = None
         self.drift_file = Path(drift_file) if drift_file else None
         self.last_now_ms: int | None = None
+        self.tracker = tracker
+        self.drift_report_dir = Path(drift_report_dir) if drift_report_dir else None
+        self.drift_report_every_ms = int(drift_report_every_min * 60_000)
+        self.last_drift_report: dict | None = None
 
     def bootstrap_if_needed(self, now_ms: int) -> str | None:
         """Register and promote ``champion.joblib`` if the registry does not know it yet."""
@@ -71,7 +80,40 @@ class HealService:
         self.bootstrap_if_needed(now_ms)
         self.last_now_ms = now_ms
         self.last = self.controller.tick(now_ms)
+        self.maybe_drift_report(now_ms)
         return self.last
+
+    def maybe_drift_report(self, now_ms: int) -> dict | None:
+        """Write a drift report if the last one is older than the cadence. Never raises."""
+        if self.drift_report_dir is None:
+            return None
+        last = self.last_drift_report
+        if last is not None and now_ms - last["generated_ms"] < self.drift_report_every_ms:
+            return None
+        from sentinalops.monitoring import drift_report
+
+        try:
+            model, meta, version = drift_report.champion(self.registry)
+            report = drift_report.run(self.ledger, self.cfg, now_ms, self.drift_report_dir, model=model,
+                                      champion_meta=meta, model_version=version)
+        except Exception as e:  # noqa: BLE001 - monitoring must never stop the heal loop
+            log.warning("drift report failed", extra={"error": repr(e)[:300]})
+            report = {"status": "failed", "generated_ms": now_ms, "error": repr(e)[:300]}
+        self.last_drift_report = report
+        if report.get("status") == "ok" and self.tracker is not None:
+            self._track_drift(report)
+        return report
+
+    def _track_drift(self, report: dict) -> None:
+        t = self.tracker
+        with t.run("drift-report", tags={"kind": "drift", "champion": report.get("model_version")}):
+            t.log_params({k: report.get(k) for k in ("reference_source", "reference_rows", "current_rows",
+                                                     "threshold")})
+            t.log_metrics({"drift_share": report["drift_share"], "drifted": float(bool(report["drifted"])),
+                           "drifted_columns": len(report["drifted_columns"])})
+            t.log_dict(report, "drift_summary.json")
+            if report.get("html"):
+                t.log_artifact(self.drift_report_dir / report["html"])
 
     def recent_drift(self) -> dict[str, int]:
         """Drift events per stream in the live metrics window: logged as evidence, never acted on."""
@@ -85,12 +127,17 @@ class HealService:
             counts[e["stream"]] = counts.get(e["stream"], 0) + 1
         return counts
 
+    def drift_report_health(self) -> dict | None:
+        r = self.last_drift_report
+        return None if r is None else {k: r.get(k) for k in ("status", "drifted", "drift_share",
+                                                              "drifted_columns", "generated_ms")}
+
     def health(self) -> dict:
         s, r = self.registry.state(), self.last
         d = r.decision if r else None
         ap = d.degradation.current.ap if d and d.degradation else None
         return {"champion": s.champion, "shadow": s.shadow, "action": r.action if r else None,
-                "recent_drift": self.recent_drift(),
+                "recent_drift": self.recent_drift(), "drift_report": self.drift_report_health(),
                 "reason": d.reason if d else None, "matured": d.matured if d else None,
                 "live_ap": None if ap is None or math.isnan(ap) else ap,  # strict JSON: no NaN
                 "promotions": self.registry.count("promote"), "rollbacks": self.registry.count("rollback")}
@@ -113,8 +160,12 @@ async def run_heal(
                 log.info("mlflow registry sync", extra={"change": change})
         except Exception as e:  # noqa: BLE001 - MLflow must never stop the heal service
             log.warning("mlflow registry sync failed", extra={"error": repr(e)[:300]})
+    from sentinalops.monitoring.drift_report import disable_telemetry, report_dir
+
+    disable_telemetry()
     service = HealService(cfg, ledger, registry, tracker=tracker,
-                          drift_file=Path(settings.data_dir) / "drift.json")
+                          drift_file=Path(settings.data_dir) / "drift.json",
+                          drift_report_dir=report_dir(settings))
     stop = asyncio.Event()
     _install_stop(stop)
     log.info("heal service started", extra={"interval_min": interval_min,

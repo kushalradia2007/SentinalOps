@@ -62,7 +62,7 @@ def test_monitor_renders_without_services(tmp_path):
 def test_setup_installs_only_aiokafka_not_the_stream_extra():
     text = (KIT / "setup.sh").read_text(encoding="utf-8")
     assert "[stream]" not in text  # faust-streaming is unused and a needless install risk on ARM
-    assert 'pip" install -q -e "$REPO[anomaly,explain]" aiokafka' in text
+    assert 'pip" install -q -e "$REPO[anomaly,explain,drift]" aiokafka' in text
 
 
 @pytest.mark.parametrize("name", ["setup.sh", "monitor.sh", "sentinalops-live.service",
@@ -104,4 +104,16 @@ def test_anomaly_extra_uses_cpu_only_torch_in_ci_and_setup():
     cpu = "--extra-index-url https://download.pytorch.org/whl/cpu"
     assert cpu in (KIT / "setup.sh").read_text(encoding="utf-8")
     ci = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert '.[dev,anomaly,explain]' in ci and cpu in ci
+    assert '.[dev,anomaly,explain,drift]' in ci and cpu in ci
+
+
+def test_drift_extra_holds_pandas_below_3_and_telemetry_is_off():
+    import tomllib
+
+    root = KIT.parents[1]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    extras = project["optional-dependencies"]
+    assert "pandas<3" in extras["drift"] and any(d.startswith("evidently") for d in extras["drift"])
+    assert not any(d.startswith("evidently") for d in extras["mlops"])
+    setup = (KIT / "setup.sh").read_text(encoding="utf-8")
+    assert "ITERATIVE_DO_NOT_TRACK=1" in setup and "DO_NOT_TRACK=1" in setup

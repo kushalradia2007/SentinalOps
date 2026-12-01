@@ -1,4 +1,4 @@
-"""FastAPI inference service: /score, /outcomes, /metrics, /health.
+"""FastAPI inference service: /score, /outcomes, /alerts, /explain, /drift, /metrics, /health.
 
 ``POST /score`` takes one feature tick and returns the probability that liquidity stress
 starts within the horizon. Each prediction is stored in the prediction ledger
@@ -97,6 +97,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                   if r["features"]][-cfg.alert_policy.explain_background:]
         e = explain(model, req.features, recent, cfg.alert_policy.explain_top_k)
         return {"probability": p, "model_version": version, **e.to_dict()}
+
+    @app.get("/drift")
+    def drift() -> dict:
+        """The newest Evidently drift summary written by the heal service (docs/drift.md)."""
+        from sentinalops.monitoring.drift_report import latest, report_dir
+
+        summary = latest(report_dir(settings))
+        return summary if summary is not None else {"status": "none"}
 
     @app.get("/health")
     def health() -> dict:
