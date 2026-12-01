@@ -214,6 +214,7 @@ class Settings(BaseModel):
     kafka_broker: str = "localhost:9092"
     mlflow_tracking_uri: str = ""  # empty = tracking off (MLflow is optional, see docs/mlflow.md)
     redis_url: str = "redis://localhost:6379"
+    feast_online: Literal["", "redis", "sqlite"] = ""  # empty = feature store off (docs/feature-store.md)
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> Settings:
@@ -227,6 +228,7 @@ class Settings(BaseModel):
             "kafka_broker": e.get("KAFKA_BROKER"),
             "mlflow_tracking_uri": e.get("MLFLOW_TRACKING_URI"),
             "redis_url": e.get("REDIS_URL"),
+            "feast_online": e.get("FEAST_ONLINE"),
         }
         return cls(**{k: v for k, v in raw.items() if v not in (None, "")})
 
