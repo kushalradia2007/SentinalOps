@@ -62,9 +62,9 @@ The first command uses the thresholds in `configs/domain_liquidity.yaml`. It pri
 
 | Task | Question | Needs |
 | --- | --- | --- |
-| 9.3 | Final `depth_fraction` and `spread_multiple`, fitted on the training period only, then frozen in the config with the date range used | Several days of recording |
+| 9.3 | **Done 2026-12-04.** `depth_fraction` 0.3031 and the spread rule off, fitted on 2026-11-27 to 2026-12-03 (153 h) and frozen in the config. Refit when more regimes are recorded | Several days of recording |
 | 9.6 | Is the base rate workable? Aim for a few hundred episodes, a positive rate between 0.2% and 20%, and positives not concentrated in one burst | Same |
-| 9.6 | Does the spread rule contribute anything on BTCUSDT, or is depth the whole label? | Same |
+| 9.6 | Does the spread rule contribute anything on BTCUSDT, or is depth the whole label? **Answered: nothing (0% of ticks); depth is the whole label** | Same |
 | 9.7 | If the label is too rare: longer horizon, softer threshold, or a second symbol | The 9.6 report |
 
 Fit thresholds only on the training period. Fitting on all data and then testing on part of it is leakage.
