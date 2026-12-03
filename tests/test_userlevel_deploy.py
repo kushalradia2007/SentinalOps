@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 KIT = Path(__file__).resolve().parents[1] / "deploy" / "userlevel"
-SCRIPTS = ["setup.sh", "run.sh", "start.sh", "stop.sh", "status.sh"]
+SCRIPTS = ["setup.sh", "run.sh", "start.sh", "stop.sh", "status.sh", "lib.sh"]
 BASH = shutil.which("bash")  # full path: on Windows a bare "bash" can resolve to WSL instead
 needs_bash = pytest.mark.skipif(BASH is None, reason="bash not available")
 
@@ -140,3 +140,23 @@ def test_monitoring_binds_to_localhost_and_keeps_the_grafana_password_private():
 
 def test_monitor_lists_the_monitoring_processes():
     assert {"prometheus", "grafana"} <= set(load_monitor().NAMES)
+
+
+@needs_bash
+@pytest.mark.parametrize("sums, expected", [
+    ("aaa  other.tar.gz\nbbb  grafana.tar.gz\n", "bbb"),        # a sums list (Prometheus)
+    ("ccc *grafana.tar.gz\n", "ccc"),                            # binary-mode marker
+    ("ddd\n", "ddd"),                                            # a bare .sha256 file (Grafana)
+    ("eee  other.tar.gz\n", ""),                                 # not listed: nothing, and no failure
+])
+def test_pick_sum_reads_both_checksum_formats_without_failing(sums, expected):
+    lib = (KIT / "lib.sh").as_posix()
+    script = f'set -euo pipefail; . "{lib}"; printf "%s" "$1" | pick_sum grafana.tar.gz'
+    r = subprocess.run([BASH, "-c", script, "x", sums], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == expected
+
+
+def test_setup_uses_the_tested_checksum_helper():
+    setup = (KIT / "setup.sh").read_text(encoding="utf-8")
+    assert '/lib.sh"' in setup and '| pick_sum "$name"' in setup and "grep -F" not in setup

@@ -37,6 +37,7 @@ while [ $# -gt 0 ]; do
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
+. "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 REPO="$BASE/repo"
 VENV="$BASE/venv"
 STATE="$BASE/state"
@@ -132,8 +133,8 @@ if [ "$MONITORING" = 1 ]; then
       curl -fsSL --retry 3 -o "$OPT/$name.part" "$url"
       mv "$OPT/$name.part" "$OPT/$name"
     fi
-    want="$(curl -fsSL --retry 3 "$sums" | grep -F "$name" | awk '{print $1}' | head -1)"
-    [ -n "$want" ] || want="$(curl -fsSL --retry 3 "$sums" | awk '{print $1}' | head -1)"  # a bare .sha256 file
+    want="$(curl -fsSL --retry 3 "$sums" | pick_sum "$name")"
+    [ -n "$want" ] || { echo "no checksum for $name in $sums" >&2; exit 1; }
     if ! echo "$want  $OPT/$name" | sha256sum -c -; then
       mv "$OPT/$name" "$OPT/$name.bad"
       echo "checksum mismatch for $name (kept as $name.bad)" >&2
