@@ -15,7 +15,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 BASE = Path(os.environ.get("SENTINALOPS_HOME") or HERE.parents[2])
-NAMES = ("mlflow", "live", "heal", "api")
+NAMES = ("mlflow", "live", "heal", "api", "prometheus", "grafana")
 UNIT_TO_NAME = {"sentinalops-live": "live", "sentinalops-heal": "heal"}
 
 

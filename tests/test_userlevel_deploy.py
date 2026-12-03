@@ -108,3 +108,35 @@ def test_monitor_renders_from_log_files(tmp_path):
         assert f"{name:<18}: not running" in text
     assert "health      : unreachable" in text
     assert "idle-reclamation" not in text  # that warning is about Oracle's Always Free VMs
+
+
+def test_live_and_heal_serve_metrics_on_the_scraped_ports():
+    start = (KIT / "start.sh").read_text(encoding="utf-8")
+    setup = (KIT / "setup.sh").read_text(encoding="utf-8")
+    assert "--metrics-port ${PIPELINE_METRICS_PORT:-9110}" in start
+    assert "--metrics-port ${HEAL_METRICS_PORT:-9111}" in start
+    for port_var in ("API_PORT", "PIPELINE_METRICS_PORT", "HEAL_METRICS_PORT"):
+        assert f'targets: ["127.0.0.1:${port_var}"]' in setup  # Prometheus scrapes what start.sh serves
+
+
+def test_monitoring_downloads_are_pinned_and_verified_before_unpacking():
+    setup = (KIT / "setup.sh").read_text(encoding="utf-8")
+    assert 'PROMETHEUS_VERSION="${PROMETHEUS_VERSION:-3.16.0}"' in setup
+    assert 'GRAFANA_VERSION="${GRAFANA_VERSION:-13.3.2}"' in setup
+    body = setup[setup.index("fetch() {"):setup.index("PDIR=")]
+    assert body.index("sha256sum -c") < body.index("tar -xzf")
+    assert "sha256sums.txt" in setup and ".sha256" in setup
+    assert "promtool\" check config" in setup
+
+
+def test_monitoring_binds_to_localhost_and_keeps_the_grafana_password_private():
+    start = (KIT / "start.sh").read_text(encoding="utf-8")
+    setup = (KIT / "setup.sh").read_text(encoding="utf-8")
+    assert "--web.listen-address=127.0.0.1:" in start and "GF_SERVER_HTTP_ADDR=127.0.0.1" in start
+    assert "GF_PATHS_PROVISIONING=" in start and "infra/grafana/provisioning" in start
+    assert "secrets.token_urlsafe" in setup and 'chmod 600 "$BASE/sentinalops.env"' in setup
+    assert "GF_SECURITY_ADMIN_PASSWORD=admin" not in setup
+
+
+def test_monitor_lists_the_monitoring_processes():
+    assert {"prometheus", "grafana"} <= set(load_monitor().NAMES)

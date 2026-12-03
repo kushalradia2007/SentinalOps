@@ -80,4 +80,11 @@ Common options are `--record` (also archive raw rows to Parquet), `--data-dir` (
 4. Watch it with `status.sh` (`status.sh live` refreshes every 10 s). Stop it with `stop.sh`, which sends SIGTERM and gives 30 s before SIGKILL.
 5. From a laptop, use `ssh -L 8000:127.0.0.1:8000 -L 5000:127.0.0.1:5000 <server>`, then open http://localhost:8000/health and http://localhost:5000.
 
+**Monitoring.** Add `--monitoring` to `setup.sh`:
+- It downloads Prometheus 3.16.0 and Grafana 13.3.2 (official releases, SHA-256 checked) into `/project/opt`.
+- `start.sh` then adds two windows: **prometheus** on 127.0.0.1:9090 and **grafana** on 127.0.0.1:3000.
+- The Grafana user is `admin`; the password is `GF_SECURITY_ADMIN_PASSWORD` in `/project/sentinalops.env`.
+- Tunnel the two extra ports too: `-L 9090:127.0.0.1:9090 -L 3000:127.0.0.1:3000`.
+- Metrics and rules are described in `docs/metrics.md`.
+
 To update, run `setup.sh` again (it pulls and reinstalls, and keeps the champion and state), then `stop.sh` and `start.sh`.
