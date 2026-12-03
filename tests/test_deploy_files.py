@@ -104,7 +104,7 @@ def test_anomaly_extra_uses_cpu_only_torch_in_ci_and_setup():
     cpu = "--extra-index-url https://download.pytorch.org/whl/cpu"
     assert cpu in (KIT / "setup.sh").read_text(encoding="utf-8")
     ci = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert '.[dev,anomaly,explain,drift,featurestore]' in ci and cpu in ci
+    assert '.[dev,anomaly,explain,drift,featurestore,loadtest]' in ci and cpu in ci
 
 
 def test_drift_extra_holds_pandas_below_3_and_telemetry_is_off():
