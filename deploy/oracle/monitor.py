@@ -78,9 +78,11 @@ def ledger_section(data_dir: Path) -> list[str]:
     return lines
 
 
-def render(data_dir: Path = STATE / "data", models_dir: Path = STATE / "models", journal=journal) -> str:
+def render(data_dir: Path = STATE / "data", models_dir: Path = STATE / "models", journal=journal,
+           state=unit_state, units=UNITS) -> str:
+    """``journal(unit)`` and ``state(unit)`` are swappable, so a deploy without systemd reuses this screen."""
     out = [f"SentinalOps live monitor | {datetime.now(UTC):%Y-%m-%d %H:%M:%S} UTC", "", "== SERVICES"]
-    out += [f"{u:<18}: {unit_state(u)}" for u in UNITS]
+    out += [f"{u:<18}: {state(u)}" for u in units]
 
     out += ["", "== LIVE PIPELINE"]
     h = last_json(journal("sentinalops-live"), "live health")
@@ -123,7 +125,7 @@ def render(data_dir: Path = STATE / "data", models_dir: Path = STATE / "models",
         total = int(mem["MemTotal"].split()[0])
         avail = int(mem["MemAvailable"].split()[0])
         used = 100 * (total - avail) / total
-        flag = "" if used >= 20 else "  (under 20%: idle-reclamation risk on Always Free)"
+        flag = "" if used >= 20 or units != UNITS else "  (under 20%: idle-reclamation risk on Always Free)"
         out.append(f"memory      : {used:.0f}% in use of {total / 2**20:.1f} GB{flag}")
     except (OSError, KeyError, ValueError):
         out.append("memory      : n/a")
