@@ -39,8 +39,11 @@ def thresholds(*steps: tuple[float | None, str]) -> dict:
 
 
 def stat(title: str, expr: str, legend: str = "", unit: str = "short", mappings=None, steps=None,
-         width: int = 4, description: str = "") -> dict:
+         width: int = 4, description: str = "", text: str = "auto", decimals: int | None = None) -> dict:
     p = panel(title, [(expr, legend)], "stat", unit, width, 5, description)
+    p["options"]["textMode"] = text  # "name" shows the legend (e.g. a version label) instead of the value
+    if decimals is not None:
+        p["fieldConfig"]["defaults"]["decimals"] = decimals
     if mappings:
         p["fieldConfig"]["defaults"]["mappings"] = mappings
     if steps:
@@ -63,7 +66,7 @@ ROWS: list[tuple[str, list[dict]]] = [
         stat("Exchange to receive lag", "sentinalops_feed_lag_seconds", unit="s",
              steps=((None, "green"), (1, "orange"), (3, "red"))),
         stat("Trades / s", "sentinalops_market_trades_per_second", unit="short", width=4),
-        stat("Relative spread", "sentinalops_market_rel_spread", unit="percentunit", width=4),
+        stat("Relative spread", "sentinalops_market_rel_spread * 10000", unit="suffix: bp", width=4, decimals=3),
         stat("Depth imbalance", "sentinalops_market_depth_imbalance", unit="none", width=4),
         panel("Trades per second", [("sentinalops_market_trades_per_second", "trades/s")]),
         panel("Top-5 depth (BTC)", [("sentinalops_market_bid_depth", "bid"),
@@ -125,7 +128,7 @@ ROWS: list[tuple[str, list[dict]]] = [
         stat("Reliability", "sentinalops_model_degraded", unit="none",
              mappings=value_map({"0": ("healthy", "green"), "1": ("DEGRADED", "red")})),
         stat("Champion", 'sentinalops_model_info{job="sentinalops-heal", role="champion"}', legend="{{version}}",
-             unit="none", description="The registry's champion version"),
+             unit="none", text="name", description="The registry's champion version"),
         stat("Promotions", "sentinalops_model_promotions_total", unit="none"),
         stat("Rollbacks", "sentinalops_model_rollbacks_total", unit="none",
              steps=((None, "green"), (1, "orange"))),

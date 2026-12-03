@@ -306,7 +306,7 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "sentinalops_market_rel_spread",
+     "expr": "sentinalops_market_rel_spread * 10000",
      "legendFormat": "",
      "refId": "A",
      "range": true
@@ -314,7 +314,8 @@
    ],
    "fieldConfig": {
     "defaults": {
-     "unit": "percentunit"
+     "unit": "suffix: bp",
+     "decimals": 3
     },
     "overrides": []
    },
@@ -1464,7 +1465,7 @@
     },
     "colorMode": "background",
     "graphMode": "none",
-    "textMode": "auto"
+    "textMode": "name"
    },
    "gridPos": {
     "x": 4,
