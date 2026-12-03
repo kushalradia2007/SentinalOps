@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 from prometheus_client import CollectorRegistry, Counter, Histogram, make_asgi_app
@@ -46,7 +47,41 @@ def create_app(settings: Settings | None = None, now_ms: Callable[[], int] | Non
     outcomes_c = Counter("sentinalops_outcomes_total", "Verified outcomes received", ["label"],
                          registry=registry)
 
-    app = FastAPI(title="SentinalOps", version="0.2.0")
+    warmup: dict = {}
+
+    def warm() -> None:
+        """Load the champion (and open the online store) before the first request.
+
+        Lazily, the first requests did it concurrently in the thread pool: they raced on first
+        imports (scikit-learn, SciPy, PyTorch: ``partially initialized module 'torch'``, HTTP 500)
+        and waited up to ~16 s each. Never fails startup: a missing model or store is reported in
+        ``/health`` and the endpoints answer 503 as before.
+        """
+        started = time.perf_counter()
+        try:
+            champion.current()
+            warmup["model"] = "loaded"
+        except ModelUnavailable as e:
+            warmup["model"] = f"unavailable: {e}"
+        except Exception as e:  # noqa: BLE001 - a broken file is reported, not fatal
+            warmup["model"] = f"failed: {e!r}"[:300]
+        if settings.feast_online:
+            try:
+                online_features()
+                warmup["feature_store"] = "open"
+            except HTTPException as e:
+                warmup["feature_store"] = f"unavailable: {e.detail}"
+            except Exception as e:  # noqa: BLE001
+                warmup["feature_store"] = f"failed: {e!r}"[:300]
+        warmup["seconds"] = round(time.perf_counter() - started, 3)
+        log.info("api warm", extra=warmup)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        warm()  # before uvicorn accepts connections
+        yield
+
+    app = FastAPI(title="SentinalOps", version="0.2.0", lifespan=lifespan)
     app.mount("/metrics", make_asgi_app(registry=registry))
 
     champion = ChampionModel(settings.model_path, feature_order)
@@ -182,7 +217,9 @@ def create_app(settings: Settings | None = None, now_ms: Callable[[], int] | Non
 
     @app.get("/health")
     def health() -> dict:
-        return {"status": "ok", "model_loaded": settings.model_path.exists(), "domain": cfg.domain,
+        ready = warmup.get("model") == "loaded" and warmup.get("feature_store", "open") == "open"
+        return {"status": "ok", "ready": ready, "warmup": dict(warmup),
+                "model_loaded": settings.model_path.exists(), "domain": cfg.domain,
                 "symbol": cfg.symbol, "horizon_s": cfg.label_horizon_seconds,
                 "alert_threshold": threshold, "ts": time.time()}
 
