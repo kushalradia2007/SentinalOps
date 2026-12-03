@@ -96,7 +96,16 @@
         }
        }
       }
-     ]
+     ],
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "value": null,
+        "color": "blue"
+       }
+      ]
+     }
     },
     "overrides": []
    },
@@ -268,7 +277,16 @@
    ],
    "fieldConfig": {
     "defaults": {
-     "unit": "short"
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "value": null,
+        "color": "blue"
+       }
+      ]
+     }
     },
     "overrides": []
    },
@@ -315,7 +333,16 @@
    "fieldConfig": {
     "defaults": {
      "unit": "suffix: bp",
-     "decimals": 3
+     "decimals": 3,
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "value": null,
+        "color": "blue"
+       }
+      ]
+     }
     },
     "overrides": []
    },
@@ -361,7 +388,16 @@
    ],
    "fieldConfig": {
     "defaults": {
-     "unit": "none"
+     "unit": "none",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "value": null,
+        "color": "blue"
+       }
+      ]
+     }
     },
     "overrides": []
    },
@@ -659,7 +695,16 @@
         }
        }
       }
-     ]
+     ],
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "value": null,
+        "color": "blue"
+       }
+      ]
+     }
     },
     "overrides": []
    },
@@ -1405,7 +1450,16 @@
         }
        }
       }
-     ]
+     ],
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "value": null,
+        "color": "blue"
+       }
+      ]
+     }
     },
     "overrides": []
    },
@@ -1451,7 +1505,16 @@
    ],
    "fieldConfig": {
     "defaults": {
-     "unit": "none"
+     "unit": "none",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "value": null,
+        "color": "blue"
+       }
+      ]
+     }
     },
     "overrides": []
    },
@@ -1497,7 +1560,16 @@
    ],
    "fieldConfig": {
     "defaults": {
-     "unit": "none"
+     "unit": "none",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "value": null,
+        "color": "blue"
+       }
+      ]
+     }
     },
     "overrides": []
    },
@@ -1665,7 +1737,16 @@
    ],
    "fieldConfig": {
     "defaults": {
-     "unit": "short"
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "value": null,
+        "color": "blue"
+       }
+      ]
+     }
     },
     "overrides": []
    },

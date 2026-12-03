@@ -110,3 +110,10 @@ def test_grafana_provisioning_folders_exist_and_viewing_is_read_only():
         assert (INFRA / "grafana" / "provisioning" / d).is_dir()
     g = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]["grafana"]["environment"]
     assert g["GF_AUTH_ANONYMOUS_ENABLED"] == "true" and g["GF_AUTH_ANONYMOUS_ORG_ROLE"] == "Viewer"
+
+
+def test_every_stat_has_explicit_thresholds_or_value_colours():
+    for p in build_dashboard().build()["panels"]:
+        if p["type"] == "stat":
+            d = p["fieldConfig"]["defaults"]
+            assert d.get("thresholds") or d.get("mappings"), p["title"]

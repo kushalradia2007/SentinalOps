@@ -46,8 +46,9 @@ def stat(title: str, expr: str, legend: str = "", unit: str = "short", mappings=
         p["fieldConfig"]["defaults"]["decimals"] = decimals
     if mappings:
         p["fieldConfig"]["defaults"]["mappings"] = mappings
-    if steps:
-        p["fieldConfig"]["defaults"]["thresholds"] = thresholds(*steps)
+    # Without explicit steps Grafana colours a stat red above 80 (so 100 trades/s would look like an
+    # incident): a plain value gets one neutral colour instead.
+    p["fieldConfig"]["defaults"]["thresholds"] = thresholds(*(steps or ((None, "blue"),)))
     return p
 
 
