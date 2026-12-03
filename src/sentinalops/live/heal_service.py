@@ -12,6 +12,11 @@ will never call the model degraded, so a warning is logged.
 
 Retraining runs single-threaded (the CLI caps OpenMP/BLAS threads) so the live pipeline keeps a CPU.
 
+**Live quality (chunk 39).** After every cycle the service scores the champion, and the
+persistence baseline (``baseline.joblib`` next to the champion, if present), on the matured
+predictions of the metrics window (``heal/quality.py``). The snapshot feeds the health line and
+the Prometheus gauges; it never decides anything.
+
 **Drift reports.** At most once every ``drift_report_every_min`` the service also writes an
 Evidently drift report (``monitoring/drift_report.py``) of the last hour against the champion's
 training window. It is evidence in the health line and in MLflow, never a reason to retrain.
@@ -33,6 +38,7 @@ from sentinalops.heal.registry import ModelRegistry
 from sentinalops.live.runner import _install_stop
 from sentinalops.logging import get_logger
 from sentinalops.serving.ledger import Ledger
+from sentinalops.serving.model import ChampionModel
 
 log = get_logger("sentinalops.heal.service")
 DAY_MS = 86_400_000
@@ -41,7 +47,8 @@ DAY_MS = 86_400_000
 class HealService:
     def __init__(self, cfg: DomainConfig, ledger: Ledger, registry: ModelRegistry, replay_days: float = 7,
                  seed: int = 0, tracker=None, drift_file: str | Path | None = None,
-                 drift_report_dir: str | Path | None = None, drift_report_every_min: float = 60) -> None:
+                 drift_report_dir: str | Path | None = None, drift_report_every_min: float = 60,
+                 baseline_path: str | Path | None = None) -> None:
         self.cfg, self.ledger, self.registry = cfg, ledger, registry
         lookback = int(cfg.retrain_window_hours * 3_600_000 + replay_days * DAY_MS)
         names = cfg.feature_names
@@ -55,6 +62,8 @@ class HealService:
         self.drift_report_dir = Path(drift_report_dir) if drift_report_dir else None
         self.drift_report_every_ms = int(drift_report_every_min * 60_000)
         self.last_drift_report: dict | None = None
+        self.baseline = ChampionModel(baseline_path, names) if baseline_path else None
+        self.quality: dict | None = None
 
     def bootstrap_if_needed(self, now_ms: int) -> str | None:
         """Register and promote ``champion.joblib`` if the registry does not know it yet."""
@@ -80,8 +89,27 @@ class HealService:
         self.bootstrap_if_needed(now_ms)
         self.last_now_ms = now_ms
         self.last = self.controller.tick(now_ms)
+        self.update_quality(now_ms)
         self.maybe_drift_report(now_ms)
         return self.last
+
+    def update_quality(self, now_ms: int) -> dict | None:
+        """Champion and baseline scores over the metrics window. Never raises."""
+        from sentinalops.heal.quality import quality
+
+        baseline = None
+        if self.baseline is not None and self.baseline.available:
+            try:
+                baseline, _ = self.baseline.current()
+            except Exception as e:  # noqa: BLE001 - the baseline is optional
+                log.warning("baseline model unavailable", extra={"error": repr(e)[:200]})
+        try:
+            self.quality = quality(self.ledger, now_ms, self.cfg.heal.metrics_window_minutes * 60_000,
+                                   self.registry.state().champion, self.cfg.alert_policy.tiers[0].budget,
+                                   baseline)
+        except Exception as e:  # noqa: BLE001 - monitoring must never stop the heal loop
+            log.warning("live quality failed", extra={"error": repr(e)[:300]})
+        return self.quality
 
     def maybe_drift_report(self, now_ms: int) -> dict | None:
         """Write a drift report if the last one is older than the cadence. Never raises."""
@@ -140,11 +168,25 @@ class HealService:
                 "recent_drift": self.recent_drift(), "drift_report": self.drift_report_health(),
                 "reason": d.reason if d else None, "matured": d.matured if d else None,
                 "live_ap": None if ap is None or math.isnan(ap) else ap,  # strict JSON: no NaN
-                "promotions": self.registry.count("promote"), "rollbacks": self.registry.count("rollback")}
+                "promotions": self.registry.count("promote"), "rollbacks": self.registry.count("rollback"),
+                "quality": self.quality_health()}
+
+    def quality_health(self) -> dict | None:
+        q = self.quality
+        if not q:
+            return None
+
+        def clean(x):
+            return None if isinstance(x, float) and math.isnan(x) else x  # strict JSON: no NaN
+
+        return {"n": q["n"], "positives": q["positives"], "base_rate": clean(q["base_rate"]),
+                **{f"{m}_{k}": clean(v) for m, row in q["models"].items()
+                   for k, v in row.items() if k in ("ap", "precision", "recall")}}
 
 
 async def run_heal(
-    cfg: DomainConfig, settings: Settings, interval_min: float, health_interval_s: float
+    cfg: DomainConfig, settings: Settings, interval_min: float, health_interval_s: float,
+    metrics_port: int = 0,
 ) -> None:
     ledger = Ledger(Path(settings.data_dir) / "ledger.sqlite")
     from sentinalops.tracking import get_tracker
@@ -165,7 +207,17 @@ async def run_heal(
     disable_telemetry()
     service = HealService(cfg, ledger, registry, tracker=tracker,
                           drift_file=Path(settings.data_dir) / "drift.json",
-                          drift_report_dir=report_dir(settings))
+                          drift_report_dir=report_dir(settings),
+                          baseline_path=Path(settings.model_path).parent / "baseline.joblib")
+    if metrics_port:
+        from prometheus_client import CollectorRegistry
+
+        from sentinalops.live.runner import metrics_addr
+        from sentinalops.metrics import HealCollector, serve
+
+        metrics = CollectorRegistry()
+        metrics.register(HealCollector(service))
+        serve(metrics, metrics_port, metrics_addr())
     stop = asyncio.Event()
     _install_stop(stop)
     log.info("heal service started", extra={"interval_min": interval_min,

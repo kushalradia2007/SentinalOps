@@ -24,6 +24,8 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
                     help="feed state, gap log (and Parquet with --record)")
     ap.add_argument("--health-interval-s", type=float, default=60.0)
     ap.add_argument("--heal-interval-min", type=float, default=5.0)
+    ap.add_argument("--metrics-port", type=int, default=0,
+                    help="serve Prometheus metrics on this port (0 = off; bind address: METRICS_ADDR)")
     args = ap.parse_args(argv)
     if args.bus == "memory" and args.role in SPLIT_ROLES:
         ap.error(f"--role {args.role} runs only with --bus kafka; on the memory bus use --role pipeline")
@@ -45,12 +47,13 @@ def main(argv: list[str] | None = None) -> None:
     if args.role == "heal":
         from sentinalops.live.heal_service import run_heal
 
-        asyncio.run(run_heal(cfg, settings, args.heal_interval_min, args.health_interval_s))
+        asyncio.run(run_heal(cfg, settings, args.heal_interval_min, args.health_interval_s,
+                             metrics_port=args.metrics_port))
     else:
         from sentinalops.live.runner import run_live
 
         asyncio.run(run_live(args.role, args.bus, cfg, settings, args.data_dir, args.record,
-                             args.health_interval_s))
+                             args.health_interval_s, metrics_port=args.metrics_port))
 
 
 if __name__ == "__main__":

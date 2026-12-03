@@ -61,6 +61,9 @@ class ProcessorStats:
     shadow_predictions: int = 0
     scoring_errors: int = 0
     last_tick_ms: int | None = None
+    last_tick_valid: bool = False  # the last tick had features (not stale, not warming up)
+    last_event_ms: dict[str, int] = field(default_factory=dict)  # newest receive time per stream
+    last_trade_lag_ms: int | None = None  # receive time minus exchange time of the newest trade
 
 
 class _Buffer:
@@ -134,6 +137,10 @@ class StreamProcessor:
             return []
         t = int(row["recv_time_ms"])
         self.stats.events[kind] += 1
+        if t > self.stats.last_event_ms.get(kind, -1):
+            self.stats.last_event_ms[kind] = t
+            if kind == AGG_TRADE and row.get("event_time_ms") is not None:
+                self.stats.last_trade_lag_ms = t - int(row["event_time_ms"])
         if self.stats.last_tick_ms is not None and t <= self.stats.last_tick_ms:
             self.stats.late[kind] += 1
             return []
@@ -161,6 +168,7 @@ class StreamProcessor:
         self.depth.drop_through(ts_ms - self.params.buffer_ms, keep_one_before=True)
 
         feats = self._features(ts_ms)
+        self.stats.last_tick_valid = feats is not None
         if feats is None:
             self.stats.suspended_ticks += 1
             return []
