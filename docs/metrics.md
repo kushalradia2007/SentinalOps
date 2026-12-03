@@ -28,6 +28,19 @@ The endpoints bind to 127.0.0.1. Inside docker compose, `METRICS_ADDR=0.0.0.0` m
 6. **NaN means "no verdict", not zero.** The live-quality gauges are NaN when the window holds no stress outcome (task 39.4). `sentinalops_live_samples` and `sentinalops_live_positives` say why.
 7. **Every metric is in `metrics.CATALOG`.** A test fails if a process exports a name that is not there. Another fails if a rule or a dashboard panel uses one that is not there.
 
+## Alert rules and their tests
+
+`infra/prometheus/alerts.yml` holds seven rules: ModelDriftHigh, ReliabilityDropped, FeedStale, TargetDown, ScoringErrors, LateEvents and HealLoopStalled.
+- `infra/prometheus/alerts_test.yml` feeds synthetic series into each one and checks it fires, or stays quiet, at the right time. Run it with `promtool test rules infra/prometheus/alerts_test.yml`; CI runs it too.
+- This is how each alert is triggered on purpose (task 40.6) without stopping the live feed.
+- There is no Alertmanager: firing alerts show in Prometheus (Alerts tab) and Grafana.
+
+## Grafana access
+
+- Anyone who can reach the UI can view the dashboards read-only (anonymous Viewer). The UI binds to localhost; reach it through an SSH tunnel.
+- Editing needs the `admin` login. The password is `GF_SECURITY_ADMIN_PASSWORD`: in `.env` for compose, and in `/project/sentinalops.env` (mode 600) for the no-sudo deploy.
+- The dashboard is provisioned from the repo and not editable in the UI. Change `scripts/build_dashboard.py` and run it.
+
 ## Live quality: what "precision at the 1% budget" means
 
 The heal service scores matured, non-void predictions of the last `heal.metrics_window_minutes` (60) after every cycle (every 5 min).

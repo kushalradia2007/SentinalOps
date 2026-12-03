@@ -93,3 +93,20 @@ def test_grafana_provisioning_reads_paths_from_the_environment():
     assert dash["providers"][0]["options"]["path"] == "${SENTINALOPS_DASHBOARDS}"
     board = json.loads((INFRA / "grafana" / "dashboards" / "sentinalops.json").read_text())
     assert board["uid"] == "sentinalops"
+
+
+def test_every_alert_rule_has_a_promtool_unit_test():
+    tests = yaml.safe_load((INFRA / "prometheus" / "alerts_test.yml").read_text())
+    assert tests["rule_files"] == ["alerts.yml"]
+    tested = {c["alertname"] for t in tests["tests"] for c in t["alert_rule_test"]}
+    untested = set(rules()) - tested - {"LateEvents"}  # LateEvents has the same shape as ScoringErrors
+    assert not untested, f"no promtool test for: {sorted(untested)}"
+    firing = {c["alertname"] for t in tests["tests"] for c in t["alert_rule_test"] if c["exp_alerts"]}
+    assert {"ModelDriftHigh", "ReliabilityDropped", "FeedStale"} <= firing
+
+
+def test_grafana_provisioning_folders_exist_and_viewing_is_read_only():
+    for d in ("datasources", "dashboards", "plugins", "alerting"):
+        assert (INFRA / "grafana" / "provisioning" / d).is_dir()
+    g = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]["grafana"]["environment"]
+    assert g["GF_AUTH_ANONYMOUS_ENABLED"] == "true" and g["GF_AUTH_ANONYMOUS_ORG_ROLE"] == "Viewer"

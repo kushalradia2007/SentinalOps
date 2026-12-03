@@ -177,10 +177,11 @@ class PipelineMetrics:
                     if f in msg.features:
                         g.set(_finite(msg.features[f]))
                 if self.anomaly is not None and self.anomaly.available:
-                    s, version = self.anomaly.predict(msg.features)
+                    s, _ = self.anomaly.predict(msg.features)
                     self.score.observe(s)
                     self.score_last.set(s)
-                    self._version("anomaly", version)
+                    model, version = self.anomaly.current()  # cached: no reload unless the file changed
+                    self._version("anomaly", getattr(model, "sentinal_model_name_", None) or version)
             elif topic == "predictions":
                 role = "shadow" if msg.ts_ms in seen else "champion"  # champion first, as published
                 seen.add(msg.ts_ms)

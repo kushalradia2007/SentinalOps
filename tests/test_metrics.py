@@ -304,3 +304,11 @@ def test_serve_exposes_the_registry_on_localhost():
 def test_cli_takes_a_metrics_port():
     assert parse(["--metrics-port", "9110"]).metrics_port == 9110
     assert parse([]).metrics_port == 0
+
+
+def test_anomaly_model_is_labelled_by_its_model_name(models):
+    calm, _ = example_ticks()
+    reg = CollectorRegistry()
+    m = PipelineMetrics(reg, 0.5, anomaly=ChampionModel(models / "anomaly.joblib", NAMES))
+    m.observe(outputs(T0, calm, []))
+    assert value(reg, "sentinalops_model_info", {"role": "anomaly", "version": "zscore_v1"}) == 1
