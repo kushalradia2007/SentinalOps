@@ -1,0 +1,69 @@
+{
+ "traffic": {
+  "depth_per_s": 10,
+  "trades_per_s": 20.0
+ },
+ "processor": {
+  "events": 54083,
+  "events_per_s": 1621.2,
+  "predictions": 1739,
+  "event_ms": {
+   "p50": 0.003,
+   "p95": 0.005,
+   "p99": 0.015,
+   "max": 11.641,
+   "n": 52344
+  },
+  "event_with_tick_ms": {
+   "p50": 18.672,
+   "p95": 20.859,
+   "p99": 23.745,
+   "max": 87.832,
+   "n": 1739
+  }
+ },
+ "headroom": {
+  "simulated_s": 1800,
+  "wall_s": 41.37,
+  "x_realtime": 43.5,
+  "events_per_s": 1307.3,
+  "ledger_predictions": 1739,
+  "bus_drops": {},
+  "worker_errors": 0
+ },
+ "live": {
+  "seconds": 119.9,
+  "events": 3543,
+  "predictions": 121,
+  "warmup_s": 65,
+  "tick_to_publish_ms": {
+   "p50": 560.0,
+   "p95": 601.0,
+   "p99": 668.2,
+   "max": 711.0,
+   "n": 121
+  },
+  "event_to_prediction_ms": {
+   "p50": 1062.0,
+   "p95": 1508.0,
+   "p99": 1560.0,
+   "max": 1692.0,
+   "n": 3543
+  },
+  "late_events": {
+   "aggTrade": 0,
+   "depth5": 0
+  },
+  "bus_drops": {}
+ },
+ "machine": {
+  "system": "Windows",
+  "release": "10",
+  "machine": "AMD64",
+  "processor": "AMD64 Family 25 Model 68 Stepping 1, AuthenticAMD",
+  "cpus": 16,
+  "python": "3.11.9",
+  "pandas": "2.3.3",
+  "sklearn": "1.9.1"
+ }
+}

@@ -18,8 +18,11 @@ explain = ["shap>=0.45"]  # SHAP drivers for alerts (docs/alerts.md)
 anomaly = ["pyod>=2", "river>=0.21", "torch>=2.2"]  # torch: use the CPU index (docs/anomaly.md)
 # Evidently 0.7 does not import under pandas 3 yet: this extra holds pandas below 3 (docs/drift.md)
 drift = ["evidently>=0.7,<0.8", "pandas<3"]
-mlops = ["mlflow>=3.10,<4", "prefect", "feast[redis]"]
-dev = ["pytest", "ruff", "httpx", "aiokafka", "mlflow>=3.10,<4"]  # aiokafka: KafkaBus tests
+# Feast feature store with a Redis online store (docs/feature-store.md); Feast 0.6x also needs pandas below 3
+featurestore = ["feast[redis]>=0.60,<0.70", "pandas<3"]
+loadtest = ["locust>=2.20"]  # python -m sentinalops.loadtest (docs/perf/README.md)
+mlops = ["mlflow>=3.10,<4", "prefect", "feast[redis]>=0.60,<0.70"]
+dev = ["pytest", "ruff", "httpx", "aiokafka", "mlflow>=3.10,<4", "fakeredis"]  # aiokafka: KafkaBus; fakeredis: Feast
 
 [tool.setuptools.packages.find]
 where = ["src"]

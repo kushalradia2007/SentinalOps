@@ -280,3 +280,30 @@ def test_predictions_can_skip_features_and_window_scores_does(tmp_path, monkeypa
     monkeypatch.setattr(json_mod, "loads", no_parsing)
     w = window_scores(led, t0, t0 + 10_000, "v1")
     assert (w.n, w.positives) == (3, 1)
+
+
+def test_ledger_keeps_one_connection_per_thread_and_writes_concurrently(tmp_path):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from sentinalops.schemas import StressPrediction
+    from sentinalops.serving.ledger import Ledger
+
+    led = Ledger(tmp_path / "l.sqlite")
+    assert led._db() is led._db()  # reused within a thread (no per-call open/close + WAL checkpoint)
+    other = []
+    t = threading.Thread(target=lambda: other.append(led._db()))
+    t.start()
+    t.join()
+    assert other[0] is not led._db()
+
+    def write(i):
+        p = StressPrediction(symbol="BTCUSDT", ts_ms=1_700_000_000_000 + i * 1000, horizon_s=30,
+                             probability=0.1, alert=False, threshold=0.5, model_version="v")
+        return led.add_prediction(p, {"x": float(i)})
+
+    with ThreadPoolExecutor(8) as pool:
+        assert all(pool.map(write, range(200)))
+    assert len(led.predictions()) == 200
+    led.close()
+    assert write(500) and len(led.predictions()) == 201  # reopens after close

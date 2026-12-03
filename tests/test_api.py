@@ -115,3 +115,42 @@ def test_hot_reload_picks_up_new_champion(tmp_path, champion):
     os.utime(path, (path.stat().st_atime, path.stat().st_mtime + 10))
     v2 = c.post("/score", json=_body(calm)).json()["model_version"]
     assert v1 != v2
+
+
+def test_app_warms_the_model_before_serving(tmp_path, champion, monkeypatch):
+    """Cold start: the model loads at startup, not inside the first (concurrent) requests."""
+    from sentinalops.serving import model as M
+
+    joblib.dump(champion, tmp_path / "m.joblib")
+    loads = []
+    real = M.joblib.load
+    monkeypatch.setattr(M.joblib, "load", lambda p: loads.append(p) or real(p))
+    app = create_app(Settings(model_path=tmp_path / "m.joblib", data_dir=tmp_path / "data"))
+    assert loads == []  # building the app does no I/O
+    with TestClient(app) as c:  # the lifespan runs here, as under uvicorn
+        assert len(loads) == 1
+        health = c.get("/health").json()
+        assert health["ready"] is True and health["warmup"]["model"] == "loaded"
+
+
+def test_concurrent_first_requests_all_succeed(tmp_path, champion):
+    from concurrent.futures import ThreadPoolExecutor
+
+    calm, _ = example_ticks()
+    joblib.dump(champion, tmp_path / "m.joblib")
+    with TestClient(create_app(Settings(model_path=tmp_path / "m.joblib", data_dir=tmp_path / "data"))) as c:
+        with ThreadPoolExecutor(16) as pool:
+            def post(i):
+                return c.post("/score", json=_body(calm, ts_ms=TS + i * 1000)).status_code
+
+            codes = list(pool.map(post, range(64)))
+    assert codes == [200] * 64
+
+
+def test_warmup_never_fails_startup(tmp_path):
+    settings = Settings(model_path=tmp_path / "missing.joblib", data_dir=tmp_path / "data",
+                        feast_online="sqlite")
+    with TestClient(create_app(settings)) as c:
+        health = c.get("/health").json()
+    assert health["status"] == "ok" and health["ready"] is False
+    assert health["warmup"]["model"].startswith("unavailable")

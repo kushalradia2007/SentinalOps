@@ -45,6 +45,7 @@ log = get_logger("sentinalops.stream")
 
 FEATURES_TOPIC = "features"
 PREDICTIONS_TOPIC = "predictions"
+ALLOWED_LATENESS_MS = 500  # how long a tick waits for late events before it is emitted
 Output = tuple[str, FeatureTick | StressPrediction]
 
 
@@ -97,7 +98,7 @@ class StreamProcessor:
         self,
         cfg: DomainConfig,
         model: ChampionModel | None = None,
-        allowed_lateness_ms: int = 500,
+        allowed_lateness_ms: int = ALLOWED_LATENESS_MS,
         shadow: ChampionModel | None = None,
         alert_threshold: float | None = None,
     ) -> None:

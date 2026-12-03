@@ -40,6 +40,9 @@ def pipeline_health(processor, verifier, stats, bus, feed, registry_root) -> dic
                    hook_errors=r.hook_errors)
     if getattr(stats, "alert_manager", None) is not None:
         out["alerts"] = stats.alert_manager.summary()
+    if getattr(stats, "feast_writes", 0) or getattr(stats, "feast_errors", 0):
+        out["feature_store"] = {"writes": stats.feast_writes, "errors": stats.feast_errors,
+                                "last_tick_ms": stats.feast_last_tick_ms}
     if getattr(stats, "drift", None) is not None:
         out["drift"] = stats.drift.summary()
     out["heal"] = last_heal_event(registry_root)

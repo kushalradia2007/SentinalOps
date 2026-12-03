@@ -5,6 +5,7 @@
 #   bash setup.sh --record        # also archive raw rows (a backup recorder)
 #   bash setup.sh --mlflow        # MLflow tracking server + model registry on 127.0.0.1:5000
 #   bash setup.sh --redpanda      # Docker + Redpanda (3 GB reserved) and --bus kafka
+#   bash setup.sh --feast         # Redis (127.0.0.1, 64 MB, no persistence) as Feast's online store
 #
 # Nothing on the system changes until the Binance pre-flight check has passed.
 set -euo pipefail
@@ -18,11 +19,13 @@ STATE=/var/lib/sentinalops
 RECORD=0
 REDPANDA=0
 MLFLOW=0
+FEAST=0
 for arg in "$@"; do
   case "$arg" in
     --record) RECORD=1 ;;
     --redpanda) REDPANDA=1 ;;
     --mlflow) MLFLOW=1 ;;
+    --feast) FEAST=1 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -48,6 +51,7 @@ echo "== 3/7 python environment"
 "$VENV/bin/pip" install -q --upgrade pip
 "$VENV/bin/pip" install -q -e "$REPO[anomaly,explain,drift]" aiokafka   --extra-index-url https://download.pytorch.org/whl/cpu   # aiokafka: --bus kafka; CPU-only torch
 [ "$MLFLOW" = 1 ] && "$VENV/bin/pip" install -q "mlflow>=3.10,<4"
+[ "$FEAST" = 1 ] && "$VENV/bin/pip" install -q -e "$REPO[featurestore]"
 
 echo "== 4/7 pre-flight: can this VM receive Binance data?"
 if ! "$VENV/bin/python" "$REPO/deploy/oracle/preflight.py" --seconds 10; then
@@ -80,6 +84,29 @@ if [ "$REDPANDA" = 1 ]; then
   BUS=kafka
 fi
 
+FEAST_ONLINE=""
+if [ "$FEAST" = 1 ]; then
+  echo "== 5c redis (Feast online store)"
+  sudo apt-get install -y -qq redis-server >/dev/null
+  # A cache the live stream refills every second: local only, small, never written to disk.
+  sudo tee /etc/redis/sentinalops.conf >/dev/null <<'REDIS'
+bind 127.0.0.1 -::1
+protected-mode yes
+port 6379
+maxmemory 64mb
+maxmemory-policy allkeys-lru
+save ""
+appendonly no
+REDIS
+  grep -qxF "include /etc/redis/sentinalops.conf" /etc/redis/redis.conf     || echo "include /etc/redis/sentinalops.conf" | sudo tee -a /etc/redis/redis.conf >/dev/null
+  sudo systemctl enable redis-server >/dev/null && sudo systemctl restart redis-server
+  for _ in $(seq 1 30); do
+    if redis-cli -h 127.0.0.1 ping 2>/dev/null | grep -q PONG; then break; fi
+    sleep 1
+  done
+  FEAST_ONLINE=redis
+fi
+
 echo "== 6/7 configuration and services"
 MLFLOW_URI=""
 if [ "$MLFLOW" = 1 ]; then
@@ -100,6 +127,9 @@ ITERATIVE_DO_NOT_TRACK=1
 DO_NOT_TRACK=1
 SENTINALOPS_BUS=$BUS
 SENTINALOPS_LIVE_FLAGS=$FLAGS
+FEAST_ONLINE=$FEAST_ONLINE
+REDIS_URL=redis://127.0.0.1:6379/0
+FEAST_USAGE=False
 EOF
 UNITS="sentinalops-live sentinalops-heal"
 [ "$MLFLOW" = 1 ] && UNITS="sentinalops-mlflow $UNITS"

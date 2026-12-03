@@ -1,0 +1,343 @@
+{
+ "steps": [
+  {
+   "users": 1,
+   "seconds": 30,
+   "endpoints": {
+    "/alerts": {
+     "requests": 154,
+     "failures": 0,
+     "rps": 5.47,
+     "avg_ms": 3.5,
+     "p50_ms": 3.0,
+     "p95_ms": 4.0,
+     "p99_ms": 5.0,
+     "max_ms": 5.0
+    },
+    "/drift": {
+     "requests": 170,
+     "failures": 0,
+     "rps": 6.04,
+     "avg_ms": 3.6,
+     "p50_ms": 4.0,
+     "p95_ms": 4.0,
+     "p99_ms": 5.0,
+     "max_ms": 14.0
+    },
+    "/features/{symbol}": {
+     "requests": 330,
+     "failures": 0,
+     "rps": 11.73,
+     "avg_ms": 6.0,
+     "p50_ms": 5.0,
+     "p95_ms": 6.0,
+     "p99_ms": 22.0,
+     "max_ms": 36.0
+    },
+    "/health": {
+     "requests": 158,
+     "failures": 0,
+     "rps": 5.61,
+     "avg_ms": 3.5,
+     "p50_ms": 3.0,
+     "p95_ms": 4.0,
+     "p99_ms": 4.0,
+     "max_ms": 4.0
+    },
+    "/score": {
+     "requests": 1249,
+     "failures": 0,
+     "rps": 44.39,
+     "avg_ms": 10.2,
+     "p50_ms": 9.0,
+     "p95_ms": 11.0,
+     "p99_ms": 14.0,
+     "max_ms": 850.0
+    },
+    "/score/online": {
+     "requests": 923,
+     "failures": 0,
+     "rps": 32.8,
+     "avg_ms": 12.2,
+     "p50_ms": 11.0,
+     "p95_ms": 13.0,
+     "p99_ms": 30.0,
+     "max_ms": 430.0
+    },
+    "Aggregated": {
+     "requests": 2984,
+     "failures": 0,
+     "rps": 106.04,
+     "avg_ms": 9.3,
+     "p50_ms": 9.0,
+     "p95_ms": 12.0,
+     "p99_ms": 24.0,
+     "max_ms": 850.0
+    },
+    "_failures": []
+   }
+  },
+  {
+   "users": 10,
+   "seconds": 30,
+   "endpoints": {
+    "/alerts": {
+     "requests": 187,
+     "failures": 0,
+     "rps": 6.61,
+     "avg_ms": 25.1,
+     "p50_ms": 25.0,
+     "p95_ms": 37.0,
+     "p99_ms": 44.0,
+     "max_ms": 48.0
+    },
+    "/drift": {
+     "requests": 174,
+     "failures": 0,
+     "rps": 6.15,
+     "avg_ms": 31.1,
+     "p50_ms": 24.0,
+     "p95_ms": 38.0,
+     "p99_ms": 68.0,
+     "max_ms": 1082.0
+    },
+    "/features/{symbol}": {
+     "requests": 349,
+     "failures": 0,
+     "rps": 12.34,
+     "avg_ms": 60.9,
+     "p50_ms": 61.0,
+     "p95_ms": 86.0,
+     "p99_ms": 110.0,
+     "max_ms": 176.0
+    },
+    "/health": {
+     "requests": 174,
+     "failures": 0,
+     "rps": 6.15,
+     "avg_ms": 23.1,
+     "p50_ms": 22.0,
+     "p95_ms": 36.0,
+     "p99_ms": 41.0,
+     "max_ms": 47.0
+    },
+    "/score": {
+     "requests": 1340,
+     "failures": 0,
+     "rps": 47.37,
+     "avg_ms": 86.5,
+     "p50_ms": 81.0,
+     "p95_ms": 110.0,
+     "p99_ms": 120.0,
+     "max_ms": 1100.0
+    },
+    "/score/online": {
+     "requests": 1077,
+     "failures": 0,
+     "rps": 38.07,
+     "avg_ms": 119.9,
+     "p50_ms": 120.0,
+     "p95_ms": 150.0,
+     "p99_ms": 180.0,
+     "max_ms": 1074.0
+    },
+    "Aggregated": {
+     "requests": 3301,
+     "failures": 0,
+     "rps": 116.69,
+     "avg_ms": 84.9,
+     "p50_ms": 83.0,
+     "p95_ms": 140.0,
+     "p99_ms": 160.0,
+     "max_ms": 1100.0
+    },
+    "_failures": []
+   }
+  },
+  {
+   "users": 20,
+   "seconds": 30,
+   "endpoints": {
+    "/alerts": {
+     "requests": 178,
+     "failures": 0,
+     "rps": 6.33,
+     "avg_ms": 80.7,
+     "p50_ms": 80.0,
+     "p95_ms": 100.0,
+     "p99_ms": 200.0,
+     "max_ms": 286.0
+    },
+    "/drift": {
+     "requests": 166,
+     "failures": 0,
+     "rps": 5.9,
+     "avg_ms": 86.7,
+     "p50_ms": 75.0,
+     "p95_ms": 96.0,
+     "p99_ms": 1100.0,
+     "max_ms": 1100.0
+    },
+    "/features/{symbol}": {
+     "requests": 346,
+     "failures": 0,
+     "rps": 12.31,
+     "avg_ms": 140.7,
+     "p50_ms": 140.0,
+     "p95_ms": 190.0,
+     "p99_ms": 210.0,
+     "max_ms": 260.0
+    },
+    "/health": {
+     "requests": 149,
+     "failures": 0,
+     "rps": 5.3,
+     "avg_ms": 72.6,
+     "p50_ms": 71.0,
+     "p95_ms": 97.0,
+     "p99_ms": 200.0,
+     "max_ms": 280.0
+    },
+    "/score": {
+     "requests": 1326,
+     "failures": 0,
+     "rps": 47.17,
+     "avg_ms": 169.7,
+     "p50_ms": 160.0,
+     "p95_ms": 210.0,
+     "p99_ms": 380.0,
+     "max_ms": 1186.0
+    },
+    "/score/online": {
+     "requests": 1017,
+     "failures": 0,
+     "rps": 36.18,
+     "avg_ms": 242.9,
+     "p50_ms": 230.0,
+     "p95_ms": 290.0,
+     "p99_ms": 1100.0,
+     "max_ms": 1200.0
+    },
+    "Aggregated": {
+     "requests": 3182,
+     "failures": 0,
+     "rps": 113.19,
+     "avg_ms": 176.1,
+     "p50_ms": 170.0,
+     "p95_ms": 270.0,
+     "p99_ms": 410.0,
+     "max_ms": 1200.0
+    },
+    "_failures": []
+   }
+  },
+  {
+   "users": 50,
+   "seconds": 30,
+   "endpoints": {
+    "/alerts": {
+     "requests": 173,
+     "failures": 0,
+     "rps": 6.2,
+     "avg_ms": 298.3,
+     "p50_ms": 290.0,
+     "p95_ms": 360.0,
+     "p99_ms": 590.0,
+     "max_ms": 885.0
+    },
+    "/drift": {
+     "requests": 173,
+     "failures": 0,
+     "rps": 6.2,
+     "avg_ms": 296.7,
+     "p50_ms": 290.0,
+     "p95_ms": 340.0,
+     "p99_ms": 560.0,
+     "max_ms": 1300.0
+    },
+    "/features/{symbol}": {
+     "requests": 347,
+     "failures": 0,
+     "rps": 12.43,
+     "avg_ms": 380.9,
+     "p50_ms": 370.0,
+     "p95_ms": 450.0,
+     "p99_ms": 670.0,
+     "max_ms": 1291.0
+    },
+    "/health": {
+     "requests": 172,
+     "failures": 0,
+     "rps": 6.16,
+     "avg_ms": 299.1,
+     "p50_ms": 290.0,
+     "p95_ms": 330.0,
+     "p99_ms": 1100.0,
+     "max_ms": 1400.0
+    },
+    "/score": {
+     "requests": 1366,
+     "failures": 0,
+     "rps": 48.93,
+     "avg_ms": 423.8,
+     "p50_ms": 400.0,
+     "p95_ms": 500.0,
+     "p99_ms": 1300.0,
+     "max_ms": 1658.0
+    },
+    "/score/online": {
+     "requests": 1012,
+     "failures": 0,
+     "rps": 36.25,
+     "avg_ms": 518.1,
+     "p50_ms": 490.0,
+     "p95_ms": 690.0,
+     "p99_ms": 1500.0,
+     "max_ms": 1700.0
+    },
+    "Aggregated": {
+     "requests": 3243,
+     "failures": 0,
+     "rps": 116.17,
+     "avg_ms": 428.6,
+     "p50_ms": 410.0,
+     "p95_ms": 580.0,
+     "p99_ms": 1300.0,
+     "max_ms": 1700.0
+    },
+    "_failures": []
+   }
+  }
+ ],
+ "startup_s": 20.92,
+ "warmup": {
+  "model": "loaded",
+  "feature_store": "open",
+  "seconds": 17.474
+ },
+ "machine": {
+  "system": "Windows",
+  "release": "10",
+  "machine": "AMD64",
+  "processor": "AMD64 Family 25 Model 68 Stepping 1, AuthenticAMD",
+  "cpus": 16,
+  "python": "3.11.9",
+  "pandas": "2.3.3",
+  "sklearn": "1.9.1"
+ },
+ "online": true,
+ "target": {
+  "p99_ms": 100.0,
+  "users": 10
+ },
+ "server_errors": 0,
+ "feeder_errors": 0,
+ "verdict": {
+  "at_target_users": {
+   "/score": 120.0,
+   "/score/online": 180.0,
+   "pass": false
+  },
+  "max_users_within_target": 1
+ }
+}

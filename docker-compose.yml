@@ -12,7 +12,8 @@ services:
 
   redis:
     image: redis:7
-    ports: ["6379:6379"]
+    command: [redis-server, --maxmemory, 64mb, --maxmemory-policy, allkeys-lru, --save, "", --appendonly, "no"]
+    ports: ["127.0.0.1:6379:6379"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -37,6 +38,8 @@ services:
       KAFKA_BROKER: redpanda:9092
       MLFLOW_TRACKING_URI: http://mlflow:5000
       REDIS_URL: redis://redis:6379
+      FEAST_ONLINE: redis
+      FEAST_USAGE: "False"
     volumes: ["./models:/app/models", "./data:/app/data"]
     ports: ["8000:8000"]
     depends_on:

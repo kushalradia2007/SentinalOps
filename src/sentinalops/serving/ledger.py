@@ -19,7 +19,9 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
-from contextlib import closing
+import threading
+from collections.abc import Iterator
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -133,6 +135,8 @@ class Ledger:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._local = threading.local()
+        self._write_lock = threading.Lock()
         with closing(self._connect()) as db:
             # WAL: readers never block the writer, and the API and the live pipeline can both write
             # (a second writer waits up to the 30 s timeout instead of failing).
@@ -140,16 +144,49 @@ class Ledger:
             db.executescript(_SCHEMA)
 
     def _connect(self) -> sqlite3.Connection:
-        # One short-lived connection per call: safe from FastAPI's thread pool and async consumers.
+        """A new connection (callers that open their own must close it)."""
         db = sqlite3.connect(self.path, timeout=30)
         db.execute("PRAGMA synchronous=NORMAL")  # safe with WAL; a crash can lose only the last commit
         db.row_factory = sqlite3.Row
         return db
 
+    def _db(self) -> sqlite3.Connection:
+        """This thread's connection, opened once and kept (safe from FastAPI's pool and to_thread).
+
+        A connection per call used to cost ~9 ms per write: closing the last connection to a WAL
+        database checkpoints it and removes the WAL file. A kept one writes in ~0.2 ms, with the
+        same commit per call.
+        """
+        db = getattr(self._local, "db", None)
+        if db is None:
+            db = self._local.db = self._connect()
+        return db
+
+    @contextmanager
+    def _write(self) -> Iterator[sqlite3.Connection]:
+        """One write transaction, one at a time per process.
+
+        Threads that collide inside SQLite wait in its busy handler, which backs off in steps:
+        under 8 writer threads, writes of 0.2 ms waited up to 1.5 s. A Python lock queues them
+        instead, for the few microseconds each needs. (Another process, e.g. the API next to the
+        live pipeline, can still meet one in SQLite; that is rare and covered by the timeout.)
+        """
+        with self._write_lock:
+            db = self._db()
+            with db:
+                yield db
+
+    def close(self) -> None:
+        """Close this thread's connection (others close when their thread ends)."""
+        db = getattr(self._local, "db", None)
+        if db is not None:
+            db.close()
+            self._local.db = None
+
     # ---- writes (34.1, 34.3) -------------------------------------------------------------------
     def add_prediction(self, pred: StressPrediction, features: dict[str, float] | None = None) -> bool:
         """Store a prediction. Returns False if this ``prediction_id`` was already stored."""
-        with closing(self._connect()) as db, db:
+        with self._write() as db:
             cur = db.execute(
                 "INSERT OR IGNORE INTO predictions VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (pred.prediction_id, pred.symbol, pred.ts_ms, pred.horizon_s, pred.probability,
@@ -160,7 +197,7 @@ class Ledger:
 
     def add_predictions(self, preds: list[StressPrediction]) -> int:
         """Store many predictions in one transaction (no feature snapshots). Returns rows added."""
-        with closing(self._connect()) as db, db:
+        with self._write() as db:
             cur = db.executemany(
                 "INSERT OR IGNORE INTO predictions VALUES (?,?,?,?,?,?,?,?,?,?)",
                 [(p.prediction_id, p.symbol, p.ts_ms, p.horizon_s, p.probability, int(p.alert),
@@ -174,7 +211,7 @@ class Ledger:
         outcomes: list[OutcomeLabel],
     ) -> tuple[int, int]:
         """Predictions (with feature snapshots) and outcomes in one transaction. Returns rows added."""
-        with closing(self._connect()) as db, db:
+        with self._write() as db:
             before = db.total_changes
             db.executemany(
                 "INSERT OR IGNORE INTO predictions VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -192,7 +229,7 @@ class Ledger:
 
     def add_alert_events(self, events: list[dict]) -> int:
         """Store alert episode events (``live/alerts.AlertEvent.to_dict()``). Replays are ignored."""
-        with closing(self._connect()) as db, db:
+        with self._write() as db:
             before = db.total_changes
             db.executemany(
                 "INSERT OR IGNORE INTO alert_events VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -209,7 +246,7 @@ class Ledger:
         episode has closed, its ticks have all matured, and none was positive. Otherwise ``pending``.
         """
         until_ms = until_ms if until_ms is not None else 2**62
-        with closing(self._connect()) as db:
+        with nullcontext(self._db()) as db:
             rows = db.execute("SELECT * FROM alert_events WHERE ts_ms >= ? ORDER BY ts_ms, rowid",
                               (since_ms,)).fetchall()
             matured_until = db.execute("SELECT MAX(ts_ms) FROM outcomes").fetchone()[0] or -1
@@ -246,7 +283,7 @@ class Ledger:
 
     def add_outcome(self, outcome: OutcomeLabel) -> bool:
         """Store a verified outcome. The first outcome for a tick wins; replays are ignored."""
-        with closing(self._connect()) as db, db:
+        with self._write() as db:
             cur = db.execute(
                 "INSERT OR IGNORE INTO outcomes VALUES (?,?,?,?,?,?,?)",
                 (outcome.symbol, outcome.ts_ms, outcome.horizon_s, outcome.label, outcome.void_reason,
@@ -255,7 +292,7 @@ class Ledger:
             return cur.rowcount == 1
 
     def add_outcomes(self, outcomes: list[OutcomeLabel]) -> int:
-        with closing(self._connect()) as db, db:
+        with self._write() as db:
             cur = db.executemany(
                 "INSERT OR IGNORE INTO outcomes VALUES (?,?,?,?,?,?,?)",
                 [(o.symbol, o.ts_ms, o.horizon_s, o.label, o.void_reason, o.source, o.verified_at_ms)
@@ -266,7 +303,7 @@ class Ledger:
     # ---- reads (34.5, 34.6) --------------------------------------------------------------------
     def _rows(self, where: str = "", params: tuple = (), with_features: bool = True) -> list[dict]:
         query = _JOINED if with_features else _JOINED.replace("p.features,", "NULL AS features,")
-        with closing(self._connect()) as db:
+        with nullcontext(self._db()) as db:
             rows = db.execute(f"{query} {where} ORDER BY p.ts_ms, p.prediction_id", params).fetchall()
         out = []
         for r in rows:
