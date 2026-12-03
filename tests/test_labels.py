@@ -218,8 +218,8 @@ def test_params_validate_and_load_from_the_domain_config():
     with pytest.raises(ValueError):
         LabelParams(horizon_s=0)
     p = LabelParams.from_domain_yaml("configs/domain_liquidity.yaml")
-    assert (p.horizon_s, p.reference_window_s, p.depth_fraction, p.stale_ms) == (30, 600, 0.5, 3000)
-    assert p.use_spread is True
+    assert (p.horizon_s, p.reference_window_s, p.depth_fraction, p.stale_ms) == (30, 600, 0.3031, 3000)
+    assert p.use_spread is False  # frozen with the spread rule off (task 9.3)
 
 
 def test_labels_accept_rows_exactly_as_the_recorder_writes_them():

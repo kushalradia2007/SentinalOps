@@ -21,7 +21,7 @@ def test_repo_config_loads_every_key_typed():
     assert cfg.features_module == "sentinalops.features.microstructure"
     assert cfg.feature_windows_seconds == (1, 5, 30, 60)
     assert cfg.label_horizon_seconds == 30 and cfg.stale_ms == 3000
-    assert cfg.label.depth_fraction == 0.5 and cfg.label.secondary == "spread_expansion"
+    assert cfg.label.depth_fraction == 0.3031 and cfg.label.secondary is None  # frozen (task 9.3)
     assert cfg.sources.live == ["binance_ws_aggTrade", "binance_ws_depth5_100ms"]
     assert cfg.feature_names == FEATURE_ORDER
 
@@ -36,7 +36,7 @@ def test_label_and_feature_params_come_from_the_config():
     lp = cfg.label_params()
     assert lp == LabelParams.from_domain_yaml(REPO_CONFIG)
     assert (lp.horizon_s, lp.reference_window_s, lp.min_reference_ticks, lp.stale_ms) == (30, 600, 300, 3000)
-    assert lp.use_spread is True
+    assert lp.depth_fraction == 0.3031 and lp.use_spread is False
     fp = cfg.feature_params()
     assert fp.windows_s == (1, 5, 30, 60) and fp.stale_ms == 3000 and fp.names == FEATURE_ORDER
 
@@ -71,8 +71,10 @@ def test_bad_values_raise(patch):
         DomainConfig(**raw)
 
 
-def test_spread_label_can_be_switched_off():
+def test_spread_label_can_be_switched_on_and_off():
     raw = _raw()
+    raw["label"]["secondary"] = "spread_expansion"
+    assert DomainConfig(**raw).label_params().use_spread is True
     raw["label"]["secondary"] = None
     assert DomainConfig(**raw).label_params().use_spread is False
 

@@ -37,9 +37,13 @@ label_horizon_seconds: 30   # labels mature this long after the prediction
 feature_windows_seconds: [1, 5, 30, 60]
 label:
   primary: depth_depletion          # top-5 depth falls below a fraction of its trailing median
-  depth_fraction: 0.5               # placeholder; frozen from training data in task 9.3
-  secondary: spread_expansion       # spread exceeds a multiple of its trailing median (null = off)
-  spread_multiple: 3.0              # placeholder; frozen from training data in task 9.3
+  # Frozen 2026-12-04 (task 9.3): fitted with `python -m sentinalops.labels --fit --stress-share 0.01`
+  # on 153.2 h of recorded BTCUSDT, 2026-11-27 10:13 to 2026-12-03 18:59 UTC. Result: 1.0% of ticks
+  # stressed, 2.78% positive (onset within 30 s), 780 episodes (5.1/h), busiest hour 7.2% of positives.
+  # The spread rule fired on 0% of ticks (the spread sits at one tick), so it is off.
+  depth_fraction: 0.3031
+  secondary: null                   # spread_expansion: spread exceeds a multiple of its trailing median
+  spread_multiple: 3.0              # unused while secondary is null
   reference_window_seconds: 600
   min_reference_seconds: 300        # reference is not trusted before this much history
   confirm_ticks: 2                  # consecutive stressed ticks before stress counts
