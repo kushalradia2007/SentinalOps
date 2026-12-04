@@ -44,6 +44,7 @@ class PipelineStats:
     feast_writes: int = 0  # online feature-store rows written (newest tick per symbol per batch)
     feast_errors: int = 0
     feast_last_tick_ms: int | None = None
+    metrics: object | None = None  # a PipelineMetrics (metrics.py), fed every processor output batch
 
     def count(self, topic: str) -> None:
         self.published[topic] = self.published.get(topic, 0) + 1
@@ -51,6 +52,8 @@ class PipelineStats:
 
 async def publish_processor_outputs(bus: Bus, outputs: list, stats: PipelineStats) -> None:
     """Publish a processor's outputs; predictions carry their tick's features and a stable id."""
+    if stats.metrics is not None and outputs:
+        stats.metrics.observe(outputs)  # never raises
     if stats.drift is not None and outputs:
         try:
             stats.drift.observe(outputs)

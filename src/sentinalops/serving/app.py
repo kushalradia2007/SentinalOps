@@ -14,7 +14,7 @@ import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from prometheus_client import CollectorRegistry, Counter, Histogram, make_asgi_app
 from pydantic import BaseModel
 
@@ -83,6 +83,30 @@ def create_app(settings: Settings | None = None, now_ms: Callable[[], int] | Non
 
     app = FastAPI(title="SentinalOps", version="0.2.0", lifespan=lifespan)
     app.mount("/metrics", make_asgi_app(registry=registry))
+
+    # Request metrics (37.1), labelled by route template (/features/{symbol}), never the raw path,
+    # so a client cannot create unbounded series. /metrics itself is not counted.
+    requests_c = Counter("sentinalops_http_requests", "API requests, by method, route and status",
+                         ["method", "route", "status"], registry=registry)
+    latency_h = Histogram("sentinalops_http_request_duration_seconds",
+                          "API request latency, by method and route",
+                          ["method", "route"], registry=registry,
+                          buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0))
+
+    @app.middleware("http")
+    async def request_metrics(request: Request, call_next):
+        started = time.perf_counter()
+        status = 500
+        try:
+            response = await call_next(request)
+            status = response.status_code
+            return response
+        finally:
+            route = request.scope.get("route")
+            template = getattr(route, "path", None)
+            if template is not None and not request.url.path.startswith("/metrics"):
+                requests_c.labels(request.method, template, str(status)).inc()
+                latency_h.labels(request.method, template).observe(time.perf_counter() - started)
 
     champion = ChampionModel(settings.model_path, feature_order)
 

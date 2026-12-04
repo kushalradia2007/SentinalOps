@@ -22,4 +22,8 @@ then
   echo "training the configured model as the first champion"
   python -m sentinalops.training.train --out "$MODEL"
 fi
+# The anomaly side score and the persistence baseline for the metrics (docs/metrics.md).
+DIR="$(dirname "$MODEL")"
+[ -f "$DIR/anomaly.joblib" ] || python -m sentinalops.training.train --model zscore_v1 --out "$DIR/anomaly.joblib"
+[ -f "$DIR/baseline.joblib" ] || python -m sentinalops.training.train --model persistence_v1 --out "$DIR/baseline.joblib"
 exec "$@"

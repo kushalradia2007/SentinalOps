@@ -1,0 +1,92 @@
+# Unit tests for the alert rules (task 40.6): `promtool test rules infra/prometheus/alerts_test.yml`.
+# Each case feeds synthetic series and checks the alert fires (or not) at the right time.
+rule_files:
+  - alerts.yml
+evaluation_interval: 15s
+tests:
+  - interval: 15s
+    input_series:
+      - series: sentinalops_drift_share
+        values: "0.1x8 0.45x16"          # 2 min calm, then 4 min above 0.3
+    alert_rule_test:
+      - {eval_time: 1m, alertname: ModelDriftHigh, exp_alerts: []}
+      - {eval_time: 3m, alertname: ModelDriftHigh, exp_alerts: []}   # above 0.3 for 1 min: pending
+      - eval_time: 4m30s
+        alertname: ModelDriftHigh
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Feature drift: 45% of features drifted"
+              description: >-
+                The last Evidently report (champion training window vs the last hour) found more than
+                30% of features drifted. Evidence only: drift alone never retrains (docs/drift.md).
+
+  - interval: 1m
+    input_series:
+      - series: sentinalops_model_degraded
+        values: "0x5 1x15"
+    alert_rule_test:
+      - {eval_time: 10m, alertname: ReliabilityDropped, exp_alerts: []}   # degraded for 5 min only
+      - eval_time: 16m
+        alertname: ReliabilityDropped
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "Champion live AP fell below its reference by the configured margin"
+              description: >-
+                Matured predictions in the metrics window score worse than the champion's holdout AP.
+                The heal loop retrains once enough labels have matured (docs/healing.md).
+
+  - interval: 15s
+    input_series:
+      - series: sentinalops_feed_healthy
+        values: "1x4 0x8 1x8"            # healthy, 2 min stale, healthy again
+    alert_rule_test:
+      - {eval_time: 1m30s, alertname: FeedStale, exp_alerts: []}
+      - eval_time: 2m45s
+        alertname: FeedStale
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "Binance feed stale or suspended: no predictions are being made"
+              description: >-
+                No fresh event within the stale limit, or the last tick had no valid features (outage
+                or warm-up). Predictions are suspended until the feed is continuous again.
+      - {eval_time: 4m30s, alertname: FeedStale, exp_alerts: []}   # recovered
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="sentinalops-heal", instance="127.0.0.1:9111"}'
+        values: "1 1 0 0 0 0"
+      - series: 'up{job="node", instance="other:9100"}'
+        values: "0 0 0 0 0 0"            # not ours: never alerts
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: TargetDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: sentinalops-heal, instance: "127.0.0.1:9111"}
+            exp_annotations: {summary: "sentinalops-heal is not answering scrapes"}
+
+  - interval: 1m
+    input_series:
+      - series: sentinalops_scoring_errors_total
+        values: "0 0 0 3 3 3"
+    alert_rule_test:
+      - {eval_time: 2m, alertname: ScoringErrors, exp_alerts: []}
+      - eval_time: 4m
+        alertname: ScoringErrors
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "The champion failed to score 3 ticks in 5 minutes"}
+
+  - interval: 1m
+    input_series:
+      - series: sentinalops_heal_last_cycle_timestamp_seconds
+        values: "0x30"                   # last cycle at t=0, never again
+    alert_rule_test:
+      - {eval_time: 14m, alertname: HealLoopStalled, exp_alerts: []}
+      - eval_time: 21m
+        alertname: HealLoopStalled
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "The heal loop has not finished a cycle in 15 minutes"}

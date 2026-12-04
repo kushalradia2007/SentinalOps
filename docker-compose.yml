@@ -64,14 +64,71 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s   # time to flush buffered rows on SIGTERM
 
+  live:   # Binance feed -> features -> predictions -> outcomes -> ledger, metrics on :9110
+    build: .
+    command: [python, -m, sentinalops.live, --role, pipeline, --bus, memory, --data-dir, /app/data/live,
+              --metrics-port, "9110"]
+    env_file: .env
+    environment:
+      METRICS_ADDR: 0.0.0.0     # inside the compose network only: no ports are published
+      REDIS_URL: redis://redis:6379
+      FEAST_ONLINE: redis
+      FEAST_USAGE: "False"
+    volumes: ["./models:/app/models", "./data:/app/data"]
+    depends_on:   # the api's first boot trains the models: wait for it, so two containers never race
+      api: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9110/metrics')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+  heal:   # self-healing loop and live quality, metrics on :9111
+    build: .
+    command: [python, -m, sentinalops.live, --role, heal, --heal-interval-min, "5", --metrics-port, "9111"]
+    env_file: .env
+    environment:
+      METRICS_ADDR: 0.0.0.0
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    volumes: ["./models:/app/models", "./data:/app/data"]
+    depends_on:
+      api: {condition: service_healthy}
+      mlflow: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9111/metrics')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
   prometheus:
-    image: prom/prometheus:latest
-    volumes: ["./infra/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
-    ports: ["9090:9090"]
-    depends_on: [api]
+    image: prom/prometheus:v3.16.0
+    command: [--config.file=/etc/prometheus/prometheus.yml, --storage.tsdb.retention.time=30d]
+    volumes:
+      - ./infra/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports: ["127.0.0.1:9090:9090"]
+    depends_on: [api, live, heal]
 
   grafana:
-    image: grafana/grafana:latest
-    volumes: ["./infra/grafana/provisioning:/etc/grafana/provisioning:ro"]
-    ports: ["3000:3000"]
+    image: grafana/grafana:13.3.2
+    environment:
+      PROMETHEUS_URL: http://prometheus:9090
+      SENTINALOPS_DASHBOARDS: /var/lib/grafana/dashboards
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-change-me}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"     # read-only viewing; the UI is bound to localhost
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/sentinalops.json
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["127.0.0.1:3000:3000"]
     depends_on: [prometheus]

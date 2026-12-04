@@ -1,0 +1,59 @@
+# SentinalOps alert rules (chunk 40). Metric names: docs/metrics.md. Checked in CI with `promtool check rules`.
+groups:
+  - name: sentinalops
+    rules:
+      - alert: ModelDriftHigh
+        expr: sentinalops_drift_share > 0.3
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "Feature drift: {{ $value | humanizePercentage }} of features drifted"
+          description: >-
+            The last Evidently report (champion training window vs the last hour) found more than
+            30% of features drifted. Evidence only: drift alone never retrains (docs/drift.md).
+
+      - alert: ReliabilityDropped
+        expr: sentinalops_model_degraded == 1
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: "Champion live AP fell below its reference by the configured margin"
+          description: >-
+            Matured predictions in the metrics window score worse than the champion's holdout AP.
+            The heal loop retrains once enough labels have matured (docs/healing.md).
+
+      - alert: FeedStale
+        expr: sentinalops_feed_healthy == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "Binance feed stale or suspended: no predictions are being made"
+          description: >-
+            No fresh event within the stale limit, or the last tick had no valid features (outage
+            or warm-up). Predictions are suspended until the feed is continuous again.
+
+      - alert: TargetDown
+        expr: up{job=~"sentinalops-.*"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.job }} is not answering scrapes"
+
+      - alert: ScoringErrors
+        expr: increase(sentinalops_scoring_errors_total[5m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "The champion failed to score {{ $value }} ticks in 5 minutes"
+
+      - alert: LateEvents
+        expr: increase(sentinalops_late_events_total[10m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "Events arrived after their tick: live and offline features may disagree"
+
+      - alert: HealLoopStalled
+        expr: time() - sentinalops_heal_last_cycle_timestamp_seconds > 900
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "The heal loop has not finished a cycle in 15 minutes"

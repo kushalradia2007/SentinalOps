@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 KIT = Path(__file__).resolve().parents[1] / "deploy" / "userlevel"
-SCRIPTS = ["setup.sh", "run.sh", "start.sh", "stop.sh", "status.sh"]
+SCRIPTS = ["setup.sh", "run.sh", "start.sh", "stop.sh", "status.sh", "lib.sh"]
 BASH = shutil.which("bash")  # full path: on Windows a bare "bash" can resolve to WSL instead
 needs_bash = pytest.mark.skipif(BASH is None, reason="bash not available")
 
@@ -108,3 +108,55 @@ def test_monitor_renders_from_log_files(tmp_path):
         assert f"{name:<18}: not running" in text
     assert "health      : unreachable" in text
     assert "idle-reclamation" not in text  # that warning is about Oracle's Always Free VMs
+
+
+def test_live_and_heal_serve_metrics_on_the_scraped_ports():
+    start = (KIT / "start.sh").read_text(encoding="utf-8")
+    setup = (KIT / "setup.sh").read_text(encoding="utf-8")
+    assert "--metrics-port ${PIPELINE_METRICS_PORT:-9110}" in start
+    assert "--metrics-port ${HEAL_METRICS_PORT:-9111}" in start
+    for port_var in ("API_PORT", "PIPELINE_METRICS_PORT", "HEAL_METRICS_PORT"):
+        assert f'targets: ["127.0.0.1:${port_var}"]' in setup  # Prometheus scrapes what start.sh serves
+
+
+def test_monitoring_downloads_are_pinned_and_verified_before_unpacking():
+    setup = (KIT / "setup.sh").read_text(encoding="utf-8")
+    assert 'PROMETHEUS_VERSION="${PROMETHEUS_VERSION:-3.16.0}"' in setup
+    assert 'GRAFANA_VERSION="${GRAFANA_VERSION:-13.3.2}"' in setup
+    body = setup[setup.index("fetch() {"):setup.index("PDIR=")]
+    assert body.index("sha256sum -c") < body.index("tar -xzf")
+    assert "sha256sums.txt" in setup and ".sha256" in setup
+    assert "promtool\" check config" in setup
+
+
+def test_monitoring_binds_to_localhost_and_keeps_the_grafana_password_private():
+    start = (KIT / "start.sh").read_text(encoding="utf-8")
+    setup = (KIT / "setup.sh").read_text(encoding="utf-8")
+    assert "--web.listen-address=127.0.0.1:" in start and "GF_SERVER_HTTP_ADDR=127.0.0.1" in start
+    assert "GF_PATHS_PROVISIONING=" in start and "infra/grafana/provisioning" in start
+    assert "secrets.token_urlsafe" in setup and 'chmod 600 "$BASE/sentinalops.env"' in setup
+    assert "GF_SECURITY_ADMIN_PASSWORD=admin" not in setup
+
+
+def test_monitor_lists_the_monitoring_processes():
+    assert {"prometheus", "grafana"} <= set(load_monitor().NAMES)
+
+
+@needs_bash
+@pytest.mark.parametrize("sums, expected", [
+    ("aaa  other.tar.gz\nbbb  grafana.tar.gz\n", "bbb"),        # a sums list (Prometheus)
+    ("ccc *grafana.tar.gz\n", "ccc"),                            # binary-mode marker
+    ("ddd\n", "ddd"),                                            # a bare .sha256 file (Grafana)
+    ("eee  other.tar.gz\n", ""),                                 # not listed: nothing, and no failure
+])
+def test_pick_sum_reads_both_checksum_formats_without_failing(sums, expected):
+    lib = (KIT / "lib.sh").as_posix()
+    script = f'set -euo pipefail; . "{lib}"; printf "%s" "$1" | pick_sum grafana.tar.gz'
+    r = subprocess.run([BASH, "-c", script, "x", sums], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == expected
+
+
+def test_setup_uses_the_tested_checksum_helper():
+    setup = (KIT / "setup.sh").read_text(encoding="utf-8")
+    assert '/lib.sh"' in setup and '| pick_sum "$name"' in setup and "grep -F" not in setup

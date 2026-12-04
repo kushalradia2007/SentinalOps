@@ -1,0 +1,9 @@
+apiVersion: 1
+providers:
+  - name: sentinalops
+    folder: SentinalOps
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: ${SENTINALOPS_DASHBOARDS}

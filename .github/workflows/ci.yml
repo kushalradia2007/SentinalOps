@@ -37,3 +37,21 @@ jobs:
         run: docker build -t sentinalops-api .
       - name: Image can load LightGBM (needs libgomp1)
         run: docker run --rm --entrypoint python sentinalops-api -c "import lightgbm; print(lightgbm.__version__)"
+
+  monitoring:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Alert rules pass promtool
+        run: >-
+          docker run --rm -v "$PWD/infra/prometheus:/rules:ro" --entrypoint promtool
+          prom/prometheus:v3.16.0 check rules /rules/alerts.yml
+      - name: Prometheus config (with its rules) passes promtool
+        run: >-
+          docker run --rm -v "$PWD/infra/prometheus.yml:/etc/prometheus/prometheus.yml:ro"
+          -v "$PWD/infra/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro" --entrypoint promtool
+          prom/prometheus:v3.16.0 check config /etc/prometheus/prometheus.yml
+      - name: Alert rules fire when they should (promtool unit tests)
+        run: >-
+          docker run --rm -v "$PWD/infra/prometheus:/rules:ro" -w /rules --entrypoint promtool
+          prom/prometheus:v3.16.0 test rules alerts_test.yml

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import signal
 import time
 from pathlib import Path
@@ -92,8 +93,28 @@ def build_components(roles: set[str], cfg: DomainConfig, settings: Settings):
     return proc, verifier, ledger
 
 
+def metrics_addr() -> str:
+    """Where the metrics endpoints bind: localhost unless ``METRICS_ADDR`` says otherwise (containers)."""
+    return os.environ.get("METRICS_ADDR", "127.0.0.1")
+
+
+def setup_pipeline_metrics(port: int, proc, verifier, stats, bus, feed, cfg: DomainConfig,
+                           settings: Settings):
+    """Per-tick metrics plus the scrape-time collector, served on ``port``. Returns the registry."""
+    from prometheus_client import CollectorRegistry
+
+    from sentinalops.metrics import PipelineCollector, PipelineMetrics, serve
+
+    registry = CollectorRegistry()
+    anomaly = ChampionModel(Path(settings.model_path).parent / "anomaly.joblib", cfg.feature_names)
+    stats.metrics = PipelineMetrics(registry, settings.effective_threshold(cfg), anomaly=anomaly)
+    registry.register(PipelineCollector(proc, verifier, stats, bus, feed, cfg.stale_ms))
+    serve(registry, port, metrics_addr())
+    return registry
+
+
 async def run_live(role: str, bus_kind: str, cfg: DomainConfig, settings: Settings, data_dir: Path,
-                   record: bool, health_interval_s: float) -> None:
+                   record: bool, health_interval_s: float, metrics_port: int = 0) -> None:
     """Run until SIGINT/SIGTERM. If any component stops on its own, shut down and raise."""
     roles = roles_for(role, settings)
     registry_root = Path(settings.model_path).parent
@@ -115,6 +136,8 @@ async def run_live(role: str, bus_kind: str, cfg: DomainConfig, settings: Settin
                                         online=online)
     if "feed" in roles:
         feed = BinanceFeed(bus, RecorderConfig(symbols=(cfg.symbol,), data_dir=data_dir), record=record)
+    if metrics_port:
+        setup_pipeline_metrics(metrics_port, proc, verifier, stats, bus, feed, cfg, settings)
 
     stop = asyncio.Event()
     _install_stop(stop)
