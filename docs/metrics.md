@@ -138,3 +138,13 @@ The heal service scores matured, non-void predictions of the last `heal.metrics_
 |---|---|---|
 | `sentinalops_http_requests_total` | counter | API requests, by method, route and status |
 | `sentinalops_http_request_duration_seconds` | histogram | API request latency, by method and route |
+
+## Screenshots (IITM server, 4 Dec 2026)
+
+Live data from the first deploy. The 80% feature drift is real: today's thin-book regime against the champion's training window.
+
+| | |
+|---|---|
+| ![Live market and anomaly rows](images/monitoring/grafana-market-anomaly.jpg) | ![Predictive row](images/monitoring/grafana-predictive.jpg) |
+| ![Reliability and self-healing rows](images/monitoring/grafana-reliability-healing.jpg) | ![All Prometheus targets up](images/monitoring/prometheus-targets-up.jpg) |
+| ![ModelDriftHigh firing](images/monitoring/prometheus-alert-firing.jpg) | |
